@@ -29,11 +29,11 @@ export function KeyGate() {
         }}
       >
         <Orb size={48} busy={busy} />
-        <h1 className="mt-5 text-xl font-semibold tracking-tight">Connect to Jarvis</h1>
+        <h1 className="mt-5 text-xl font-semibold tracking-tight">Connect to Yanna</h1>
         <p className="mt-1.5 text-sm text-muted">
           Paste your API key. Create one with:
           <code className="mt-2 block rounded-lg border border-line bg-elev px-3 py-2 font-mono text-[12px] text-ink">
-            uv run jarvis create-user --tenant personal --email you@example.com
+            uv run yanna create-user --tenant personal --email you@example.com
           </code>
         </p>
         <input

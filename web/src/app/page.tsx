@@ -1,5 +1,5 @@
-import { JarvisApp } from "@/components/jarvis-app";
+import { YannaApp } from "@/components/yanna-app";
 
 export default function Home() {
-  return <JarvisApp />;
+  return <YannaApp />;
 }

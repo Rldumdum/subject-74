@@ -1,7 +1,8 @@
 "use client";
 
-import { ArrowUp, Paperclip, Square } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowUp, AudioLines, Loader2, Mic, Paperclip, Square } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useRecorder } from "@/lib/use-recorder";
 import { cn } from "@/lib/util";
 
 type Props = {
@@ -9,10 +10,14 @@ type Props = {
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: (files: File[]) => void;
+  /** Recorded speech -> text (Whisper). */
+  onTranscribe: (audio: Blob) => Promise<string>;
+  onVoiceMode: () => void;
+  onError: (msg: string) => void;
   autoFocusKey?: string | null;
 };
 
-export function Composer({ streaming, onSend, onStop, onAttach, autoFocusKey }: Props) {
+export function Composer({ streaming, onSend, onStop, onAttach, onTranscribe, onVoiceMode, onError, autoFocusKey }: Props) {
   const [value, setValue] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -27,6 +32,24 @@ export function Composer({ streaming, onSend, onStop, onAttach, autoFocusKey }: 
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   };
+
+  const onRecorded = useCallback(
+    async (audio: Blob) => {
+      try {
+        const text = (await onTranscribe(audio)).trim();
+        if (!text) return onError("I didn't catch any speech in that recording.");
+        setValue((v) => (v.trim() ? `${v.trimEnd()} ${text}` : text));
+        requestAnimationFrame(() => {
+          resize();
+          ref.current?.focus();
+        });
+      } catch (e) {
+        onError((e as Error).message);
+      }
+    },
+    [onTranscribe, onError],
+  );
+  const mic = useRecorder(onRecorded, onError);
 
   const submit = () => {
     const text = value.trim();
@@ -53,7 +76,13 @@ export function Composer({ streaming, onSend, onStop, onAttach, autoFocusKey }: 
               submit();
             }
           }}
-          placeholder="Ask about your documents, notes or anything you've told me…"
+          placeholder={
+            mic.state === "recording"
+              ? "Listening… click the mic again when you're done"
+              : mic.state === "transcribing"
+                ? "Transcribing…"
+                : "Ask about your documents, notes or anything you've told me…"
+          }
           className="block max-h-60 w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[15px] leading-relaxed outline-none placeholder:text-faint"
         />
         <div className="flex items-center justify-between px-2.5 pb-2.5">
@@ -61,7 +90,7 @@ export function Composer({ streaming, onSend, onStop, onAttach, autoFocusKey }: 
             type="button"
             onClick={() => fileRef.current?.click()}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] text-muted transition hover:bg-elev hover:text-ink"
-            title="Add files to Jarvis's knowledge"
+            title="Add files to Yanna's knowledge"
           >
             <Paperclip className="size-4" /> Add files
           </button>
@@ -76,11 +105,33 @@ export function Composer({ streaming, onSend, onStop, onAttach, autoFocusKey }: 
               e.target.value = "";
             }}
           />
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <span className="hidden text-[11px] text-faint sm:inline">
               <kbd className="font-sans">Enter</kbd> to send · <kbd className="font-sans">Shift+Enter</kbd> new line ·{" "}
               <kbd className="font-sans">Ctrl K</kbd> search
             </span>
+            <button
+              type="button"
+              onClick={onVoiceMode}
+              className="hidden items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] text-muted transition hover:bg-elev hover:text-ink sm:inline-flex"
+              title="Talk with Yanna (live voice)"
+            >
+              <AudioLines className="size-4" /> Talk
+            </button>
+            <button
+              type="button"
+              onClick={mic.state === "recording" ? mic.stop : mic.start}
+              disabled={mic.state === "transcribing"}
+              className={cn(
+                "relative flex size-9 items-center justify-center rounded-xl transition",
+                mic.state === "recording" ? "bg-red-500 text-white" : "text-muted hover:bg-elev hover:text-ink",
+              )}
+              style={mic.state === "recording" ? { boxShadow: `0 0 0 ${2 + mic.level * 8}px rgb(239 68 68 / 0.25)` } : undefined}
+              aria-label={mic.state === "recording" ? "Stop recording" : "Dictate with your voice"}
+              title={mic.state === "recording" ? "Stop and transcribe" : "Dictate (Whisper)"}
+            >
+              {mic.state === "transcribing" ? <Loader2 className="size-4 animate-spin" /> : <Mic className="size-4" />}
+            </button>
             {streaming ? (
               <button
                 type="button"

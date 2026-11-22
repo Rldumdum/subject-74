@@ -16,7 +16,7 @@ from anthropic import AsyncAnthropic
 
 @dataclass
 class SourceDoc:
-    source: str  # stable id, e.g. "jarvis://chunk/<uuid>"
+    source: str  # stable id, e.g. "yanna://chunk/<uuid>"
     title: str
     blocks: list[str]
 

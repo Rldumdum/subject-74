@@ -17,8 +17,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from jarvis.domain import AssetDraft, Block, PageInfo, ParsedDoc
-from jarvis.ingestion.ocr import OcrBlock, OcrEngine, group_lines, is_meaningful, to_jpeg
+from yanna.domain import AssetDraft, Block, PageInfo, ParsedDoc
+from yanna.ingestion.ocr import OcrBlock, OcrEngine, group_lines, is_meaningful, to_jpeg
 
 log = logging.getLogger(__name__)
 

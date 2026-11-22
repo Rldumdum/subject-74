@@ -8,22 +8,21 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """All runtime configuration. Values come from env vars (JARVIS_*) or .env."""
+    """All runtime configuration. Values come from env vars (YANNA_*) or .env."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_prefix="JARVIS_", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="YANNA_", extra="ignore")
 
     data_dir: Path = Path("data")
 
-    # Database. Leave database_url empty to run an embedded Postgres + pgvector (pgserver)
-    # under data_dir/pg. database_url is the owner/admin URL used for migrations;
-    # app_database_url is the restricted runtime role that row-level security applies to.
-    database_url: str | None = None
-    app_database_url: str | None = None
-    app_db_role: str = "jarvis_app"
+    # MongoDB (Atlas). Chunks, conversations and memories live here; Atlas Vector Search does
+    # the ANN search. Original files stay in data_dir/blobs (the free M0 tier has 512 MB).
+    mongodb_uri: str = "mongodb://localhost:27017"
+    mongodb_db: str = "yanna"
 
-    # Embeddings / reranking (local ONNX models via fastembed). The vector column size is
-    # fixed by the first migration, so changing embed_model to one with a different
-    # dimension needs a re-embed.
+    # Embeddings / reranking (local ONNX models via fastembed). The Atlas vector index is
+    # created with embed_dim; switching to a model with another dimension or prefix scheme
+    # needs `yanna reembed`. Query/passage prefixes are applied per model family
+    # (see adapters/embeddings.py) - fastembed does not add them itself.
     embed_model: str = "BAAI/bge-small-en-v1.5"
     embed_dim: int = 384
     rerank_model: str | None = "Xenova/ms-marco-MiniLM-L-6-v2"
@@ -36,6 +35,34 @@ class Settings(BaseSettings):
     llm_model: str = "claude-opus-5-5"
     llm_effort: str = "medium"  # low | medium | high | xhigh | max
     llm_max_tokens: int = 16000
+    # Voice turns favour latency: a faster model and lower effort, spoken-style answers.
+    voice_llm_model: str = "claude-haiku-5-5"
+    voice_llm_effort: str = "low"
+
+    # Speech-to-text. "auto" uses Whisper on Groq's free tier when GROQ_API_KEY is set (falling
+    # back to local Whisper while rate-limited or offline); otherwise local Whisper only.
+    stt_provider: Literal["auto", "groq", "local"] = "auto"
+    groq_api_key: str | None = Field(default=None, validation_alias="GROQ_API_KEY")
+    groq_whisper_model: str = "whisper-large-v3-turbo"
+    # Local Whisper (faster-whisper). "small" is multilingual (English, Filipino, ...); use
+    # "base" for speed or "medium"/"large-v3-turbo" for accuracy.
+    whisper_model: str = "small"
+    whisper_device: str = "cpu"  # cpu | cuda | auto
+    whisper_compute_type: str = "int8"  # int8 on CPU; float16 / int8_float16 on CUDA
+    whisper_language: str | None = None  # None = auto-detect
+    max_audio_mb: int = 25
+
+    # LiveKit voice agent. Defaults match `yanna livekit` (local livekit-server --dev).
+    livekit_url: str = "ws://127.0.0.1:7880"
+    livekit_api_key: str = "devkey"
+    livekit_api_secret: str = "secret"
+    livekit_agent_name: str = "yanna"
+    voice_stt: Literal["whisper", "deepgram"] = "whisper"
+    deepgram_api_key: str | None = Field(default=None, validation_alias="DEEPGRAM_API_KEY")
+    deepgram_tts_model: str = "aura-2-thalia-en"
+    deepgram_stt_model: str = "nova-3"
+    voice_session_hours: int = 12
+    voice_agent_port: int = 8181  # the agent worker's health/debug HTTP server
 
     # Retrieval
     retrieval_candidates: int = 40
@@ -56,6 +83,7 @@ class Settings(BaseSettings):
     figure_min_area: float = 0.02  # ... and images covering less of the page than this
 
     # Web
+    api_url: str = "http://127.0.0.1:8100"  # how the voice agent reaches this API
     cors_origins: list[str] = ["http://localhost:3500", "http://127.0.0.1:3500"]
     secret_key: str | None = None  # signs file links; generated into data_dir/.secret if unset
     file_link_ttl_seconds: int = 900

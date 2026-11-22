@@ -3,9 +3,9 @@ import io
 from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont
 
-from conftest import chat
-from jarvis.ingestion.ocr import OcrLine, group_lines
-from jarvis.ingestion.parsers import find_boilerplate, strip_boilerplate
+from conftest import chat, drain
+from yanna.ingestion.ocr import OcrLine, group_lines
+from yanna.ingestion.parsers import find_boilerplate, strip_boilerplate
 
 
 def text_image(lines: list[str], size=(1700, 2200), font_size=56) -> Image.Image:
@@ -38,7 +38,7 @@ def test_boilerplate_headers_and_page_numbers_are_removed():
     # a short page whose body happens to look like a header line is not emptied
     assert strip_boilerplate("Real content line\nUP Open University", boiler).strip() == "Real content line"
     # OCR variants of the same headers still match (misread numerals, glued page numbers, spacing)
-    from jarvis.ingestion.parsers import _is_boilerplate
+    from yanna.ingestion.parsers import _is_boilerplate
 
     even = [
         f"{i}    English 157: English for the Professions\nBody {words[i % 12]}.\nMore about {words[-(i % 12)]}.\nEnd {i}."
@@ -56,7 +56,7 @@ def test_templated_pages_are_not_mistaken_for_headers():
     boiler = find_boilerplate(pages)
     assert strip_boilerplate(pages[5], boiler) == pages[5]
     # Even if a bogus signature slipped into the set, a page is never stripped of most of its text.
-    from jarvis.ingestion.parsers import _norm_line
+    from yanna.ingestion.parsers import _norm_line
 
     assert strip_boilerplate(pages[5], {_norm_line(pages[5])}) == pages[5]
 
@@ -92,7 +92,7 @@ async def test_scanned_pdf_page_is_ocrd_stored_and_citable(client, container, ac
     pdf.image(io.BytesIO(png_bytes(scan)), x=0, y=0, w=210, h=297)
     r = await client.post("/api/sources", files={"file": ("module.pdf", bytes(pdf.output()))}, headers=h)
     src_id = r.json()["id"]
-    await container.worker.drain()
+    await drain(container)
 
     src = (await client.get(f"/api/sources/{src_id}", headers=h)).json()
     assert src["status"] == "ready", src
@@ -116,7 +116,7 @@ async def test_scanned_pdf_page_is_ocrd_stored_and_citable(client, container, ac
 
     # Reindex is idempotent: same counts, old images cleaned up.
     assert (await client.post(f"/api/sources/{src_id}/reindex", headers=h)).status_code == 202
-    await container.worker.drain()
+    await drain(container)
     again = (await client.get(f"/api/sources/{src_id}", headers=h)).json()
     assert again["meta"]["images"] == 1 and again["meta"]["chunks"] == src["meta"]["chunks"]
     assert len((await client.get(f"/api/sources/{src_id}/assets", headers=h)).json()) == 1
@@ -127,6 +127,6 @@ async def test_uploaded_photo_is_ocrd(client, container, account):
     photo = text_image(["Wifi network: Casa-Guest", "Password: mango-forty-two"], size=(1400, 700), font_size=64)
     r = await client.post("/api/sources", files={"file": ("router.png", png_bytes(photo))}, headers=h)
     assert r.status_code == 202 and r.json()["kind"] == "image"
-    await container.worker.drain()
+    await drain(container)
     hits = (await client.post("/api/search", json={"query": "guest wifi password"}, headers=h)).json()
     assert hits and hits[0]["kind"] == "image" and "mango" in hits[0]["snippet"].lower()

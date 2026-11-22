@@ -1,7 +1,7 @@
 [project]
-name = "jarvis"
+name = "yanna"
 version = "0.1.0"
-description = "Jarvis: personal RAG assistant over documents and conversations"
+description = "Yanna: personal RAG assistant over documents and conversations"
 readme = "README.md"
 authors = [
     { name = "Rldumdum" }
@@ -9,13 +9,15 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.12.0",
-    "asyncpg>=0.32.0",
     "claude-agent-sdk>=0.2.186",
     "fastapi>=0.165.0",
     "fastembed>=0.9.1",
-    "pgserver>=0.1.4",
-    "pgvector>=0.5.1",
+    "faster-whisper>=1.2",
+    "httpx>=0.28",
+    "livekit-agents[deepgram,silero]>=1.2",
+    "livekit-api>=1.0",
     "pydantic-settings>=2.16.3",
+    "pymongo>=4.15",
     "pypdf>=7.1.1",
     "pypdfium2>=5.15.2",
     "python-docx>=1.2.0",
@@ -26,7 +28,7 @@ dependencies = [
 ]
 
 [project.scripts]
-jarvis = "jarvis.cli:main"
+yanna = "yanna.cli:main"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

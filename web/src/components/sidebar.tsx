@@ -31,7 +31,7 @@ export function Sidebar(p: Props) {
     <aside className="flex h-full w-72 flex-col border-r border-line bg-panel">
       <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
         <Orb size={22} />
-        <span className="text-[15px] font-semibold tracking-tight">Jarvis</span>
+        <span className="text-[15px] font-semibold tracking-tight">Yanna</span>
         <button onClick={p.onClose} className="ml-auto rounded-md p-1 text-muted hover:bg-elev hover:text-ink lg:hidden" aria-label="Close sidebar">
           <PanelLeftClose className="size-4" />
         </button>
@@ -65,7 +65,7 @@ export function Sidebar(p: Props) {
       <nav className="mt-2 flex-1 overflow-y-auto px-2 pb-3">
         {groups.length === 0 && (
           <p className="px-3 py-6 text-center text-[13px] text-faint">
-            {filter ? "No matches." : "Conversations you have will appear here, and Jarvis will remember them."}
+            {filter ? "No matches." : "Conversations you have will appear here, and Yanna will remember them."}
           </p>
         )}
         {groups.map(([label, items]) => (
@@ -178,7 +178,7 @@ function ConversationRow({
           >
             <Pencil className="size-3" />
           </button>
-          <button onClick={() => setConfirm(true)} className="rounded p-1 text-faint hover:text-danger" aria-label="Delete (Jarvis forgets it)" title="Delete (Jarvis forgets it)">
+          <button onClick={() => setConfirm(true)} className="rounded p-1 text-faint hover:text-danger" aria-label="Delete (Yanna forgets it)" title="Delete (Yanna forgets it)">
             <Trash2 className="size-3" />
           </button>
         </span>

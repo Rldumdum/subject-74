@@ -7,7 +7,7 @@ export function cn(...parts: (string | false | null | undefined)[]) {
 
 // ---- API key in localStorage, read without a hydration mismatch -------------------------
 
-const KEY = "jarvis.apiKey";
+const KEY = "yanna.apiKey";
 const listeners = new Set<() => void>();
 
 function readKey(): string | null {

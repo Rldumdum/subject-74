@@ -23,10 +23,11 @@ import { MessageView } from "./message";
 import { Orb } from "./orb";
 import { Sidebar } from "./sidebar";
 import { SourceViewer, type ViewerItem } from "./source-viewer";
+import { VoiceMode } from "./voice-mode";
 
 type Panel = { type: "knowledge" } | { type: "viewer"; item: ViewerItem } | null;
 
-export function JarvisApp() {
+export function YannaApp() {
   const key = useApiKey();
   if (key === undefined) {
     return (
@@ -55,6 +56,7 @@ function Workspace({ apiKey }: { apiKey: string }) {
   const [palette, setPalette] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [voice, setVoice] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
 
@@ -410,7 +412,39 @@ function Workspace({ apiKey }: { apiKey: string }) {
           )}
         </div>
 
-        <Composer streaming={streaming} onSend={send} onStop={stop} onAttach={upload} autoFocusKey={activeId} />
+        <Composer
+          streaming={streaming}
+          onSend={send}
+          onStop={stop}
+          onAttach={upload}
+          onTranscribe={async (audio) => (await api.transcribe(audio)).text}
+          onVoiceMode={() => {
+            stop();
+            setVoice(true);
+          }}
+          onError={notify}
+          autoFocusKey={activeId}
+        />
+        {voice && (
+          <VoiceMode
+            api={api}
+            conversationId={activeId}
+            onConversation={(id, title) => {
+              setActiveId(id);
+              setConversations((cs) =>
+                cs.some((c) => c.id === id)
+                  ? cs
+                  : [{ id, title: title ?? "Voice conversation", created_at: new Date().toISOString(), updated_at: new Date().toISOString() }, ...cs],
+              );
+            }}
+            onClose={() => {
+              setVoice(false);
+              const id = activeIdRef.current;
+              if (id) openConversation(id);
+              api.conversations().then(setConversations).catch(() => {});
+            }}
+          />
+        )}
       </main>
 
       {/* Right panel */}
@@ -467,7 +501,7 @@ function Workspace({ apiKey }: { apiKey: string }) {
         >
           <div className="pointer-events-none flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed border-accent px-16 py-12 text-center">
             <Upload className="size-8 text-accent" />
-            <div className="text-lg font-medium">Drop to add to Jarvis&apos;s knowledge</div>
+            <div className="text-lg font-medium">Drop to add to Yanna&apos;s knowledge</div>
             <div className="text-sm text-muted">PDF, Word, Markdown, text or images</div>
           </div>
         </div>

@@ -94,7 +94,7 @@ export function KnowledgePanel(p: Props) {
             <textarea
               value={note.text}
               onChange={(e) => setNote({ ...note, text: e.target.value })}
-              placeholder="Anything Jarvis should know. Markdown works."
+              placeholder="Anything Yanna should know. Markdown works."
               rows={6}
               className="w-full resize-y rounded-lg border border-line bg-bg px-2.5 py-1.5 text-sm outline-none focus:border-accent/50"
             />

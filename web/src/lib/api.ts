@@ -1,4 +1,4 @@
-export const API_BASE = (process.env.NEXT_PUBLIC_JARVIS_API ?? "http://127.0.0.1:8100").replace(/\/$/, "");
+export const API_BASE = (process.env.NEXT_PUBLIC_YANNA_API ?? "http://127.0.0.1:8100").replace(/\/$/, "");
 
 /** Exact area to highlight: fractions of the page/image, top-left origin. page_index null = whole image. */
 export type Region = { page_index: number | null; bbox: [number, number, number, number] };
@@ -96,6 +96,9 @@ export type SearchHit = {
   score: number;
 };
 
+export type Transcription = { text: string; language: string; duration: number; elapsed: number };
+export type VoiceSession = { url: string; token: string; room: string; tts: boolean };
+
 export type Stats = { documents: number; conversations: number; memories: number; chunks: number };
 export type Me = { id: string; email: string; tenant_id: string; role: string };
 
@@ -128,7 +131,7 @@ export class Api {
         headers: { Authorization: `Bearer ${this.key}`, ...(init.headers ?? {}) },
       });
     } catch {
-      throw new ApiError(0, `Can't reach Jarvis at ${API_BASE}. Is \`uv run jarvis serve\` running?`);
+      throw new ApiError(0, `Can't reach Yanna at ${API_BASE}. Is \`uv run yanna serve\` running?`);
     }
     if (res.status === 401) {
       this.onUnauthorized();
@@ -158,6 +161,15 @@ export class Api {
   messages = (id: string) => this.req<Message[]>(`/api/conversations/${id}/messages`);
   rename = (id: string, title: string) => this.json<{ title: string }>(`/api/conversations/${id}`, "PATCH", { title });
   deleteConversation = (id: string) => this.req<null>(`/api/conversations/${id}`, { method: "DELETE" });
+  /** Push-to-talk: local Whisper on the API host. */
+  transcribe = (audio: Blob) => {
+    const form = new FormData();
+    form.append("audio", audio, `speech.${audio.type.includes("ogg") ? "ogg" : audio.type.includes("mp4") ? "m4a" : "webm"}`);
+    return this.req<Transcription>("/api/transcribe", { method: "POST", body: form });
+  };
+  /** LiveKit room token; the Yanna voice agent joins the room. */
+  voiceSession = (conversationId: string | null) =>
+    this.json<VoiceSession>("/api/voice/session", "POST", { conversation_id: conversationId });
 
   async fileUrl(sourceId: string): Promise<string> {
     const { url } = await this.req<{ url: string }>(`/api/sources/${sourceId}/link`);
@@ -173,7 +185,7 @@ export class Api {
       xhr.open("POST", `${API_BASE}/api/sources`);
       xhr.setRequestHeader("Authorization", `Bearer ${this.key}`);
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
-      xhr.onerror = () => reject(new ApiError(0, `Can't reach Jarvis at ${API_BASE}.`));
+      xhr.onerror = () => reject(new ApiError(0, `Can't reach Yanna at ${API_BASE}.`));
       xhr.onload = () => {
         let body: { detail?: unknown } & Partial<Source> = {};
         try {
@@ -199,7 +211,7 @@ export class Api {
       });
     } catch (e) {
       if (signal.aborted) return;
-      throw new ApiError(0, `Can't reach Jarvis at ${API_BASE}.` + (e instanceof Error ? "" : ""));
+      throw new ApiError(0, `Can't reach Yanna at ${API_BASE}.` + (e instanceof Error ? "" : ""));
     }
     if (res.status === 401) this.onUnauthorized();
     if (!res.ok || !res.body) {

@@ -1,7 +1,7 @@
-from jarvis.domain import Block
-from jarvis.ingestion.chunker import chunk_blocks
-from jarvis.ingestion.parsers import parse_text, segment
-from jarvis.retrieval import keyword_query, split_question
+from yanna.domain import Block
+from yanna.ingestion.chunker import chunk_blocks
+from yanna.ingestion.parsers import parse_text, segment
+from yanna.retrieval import keyword_terms, rrf, split_question
 
 
 def test_split_question_handles_compound_questions():
@@ -47,7 +47,14 @@ def test_chunks_never_span_sections():
     assert chunks[1].body == "M8 bolt is 25 Nm."
 
 
-def test_keyword_query_is_safe_and_drops_stopwords():
-    assert keyword_query("What is the torque for M8 bolts?!") == "torque | m8 | bolts"
-    assert keyword_query("'; drop table chunks; --") == "drop | table | chunks"
-    assert keyword_query("is the") is None
+def test_keyword_terms_are_safe_and_drop_stopwords():
+    assert keyword_terms("What is the torque for M8 bolts?!") == ["torque", "m8", "bolts"]
+    assert keyword_terms('"exact phrase" -negated') == ["exact", "phrase", "negated"]  # no $text operators survive
+    assert keyword_terms("is the") == []
+
+
+def test_rrf_rewards_agreement_between_vector_and_keyword_legs():
+    a, b, c, d = ({"_id": i} for i in "abcd")
+    fused = [doc["_id"] for doc, _ in rrf([a, b, c], [c, d])]
+    assert fused[0] == "c"  # found by both legs beats rank 1 in one leg
+    assert set(fused) == {"a", "b", "c", "d"}

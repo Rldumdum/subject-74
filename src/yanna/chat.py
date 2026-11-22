@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from jarvis.adapters.llm import BlockDone, ChatLLM, CitationRef, Completed, SourceDoc, TextDelta
-from jarvis.db import Database
-from jarvis.domain import Retrieved, User, page_indexes, page_ref, regions
-from jarvis.jobs import enqueue
-from jarvis.retrieval import Retriever
+from yanna.adapters.llm import BlockDone, ChatLLM, CitationRef, Completed, SourceDoc, TextDelta
+from yanna.db import Database, now, out
+from yanna.ingestion.pipeline import memory_source_id
+from yanna.domain import Retrieved, User, page_indexes, page_ref, regions
+from yanna.jobs import enqueue
+from yanna.retrieval import Retriever
 
 log = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """You are Jarvis, a personal knowledge assistant. Each user message comes with search \
+SYSTEM_PROMPT = """You are Yanna, a personal knowledge assistant. Each user message comes with search \
 results from the user's own knowledge base: documents they have added (PDFs, Word files, notes) and \
 excerpts of your past conversations with them.
 
@@ -32,6 +34,14 @@ their own data.
 does not come from their sources.
 - Be concise and direct. Reply in the language the user writes in."""
 
+VOICE_RULES = """
+
+This turn is a voice conversation: the user spoke (their words were transcribed by speech \
+recognition, so expect small transcription errors) and your reply will be read aloud. Answer in one \
+to three short spoken sentences of plain prose: no markdown, lists, headings, tables, URLs or emoji. \
+Still cite sources the usual way; the citations are shown on screen and are not read aloud. Offer to \
+go into more detail rather than reading long passages."""
+
 
 class BudgetExceeded(Exception):
     pass
@@ -43,26 +53,39 @@ class ConversationNotFound(Exception):
 
 class ChatService:
     def __init__(
-        self, db: Database, retriever: Retriever, llm: ChatLLM, history_messages: int = 20, monthly_budget: int = 0
+        self,
+        db: Database,
+        retriever: Retriever,
+        llm: ChatLLM,
+        history_messages: int = 20,
+        monthly_budget: int = 0,
+        voice_llm: ChatLLM | None = None,
     ):
         self.db = db
         self.retriever = retriever
         self.llm = llm
+        self.voice_llm = voice_llm or llm
         self.history_messages = history_messages
         self.monthly_budget = monthly_budget
 
-    async def stream(self, user: User, message: str, conversation_id: UUID | None = None) -> AsyncIterator[dict]:
-        """Yields {"event": ..., "data": {...}} dicts: meta, delta, citation, done | error."""
+    async def stream(
+        self, user: User, message: str, conversation_id: UUID | None = None, *, voice: bool = False
+    ) -> AsyncIterator[dict]:
+        """Yields {"event": ..., "data": {...}} dicts: meta, delta, citation, done | error.
+
+        voice=True: the turn came from speech (Whisper/Deepgram) and the answer will be spoken, so
+        the prompt asks for short conversational prose and a faster model answers.
+        """
         message = message.strip()
-        conv, history, user_msg_id = await self._start_turn(user, message, conversation_id)
+        conv, history, user_msg_id = await self._start_turn(user, message, conversation_id, voice)
         yield {
             "event": "meta",
-            "data": {"conversation_id": str(conv["id"]), "user_message_id": str(user_msg_id), "title": conv["title"]},
+            "data": {"conversation_id": str(conv["_id"]), "user_message_id": str(user_msg_id), "title": conv["title"]},
         }
 
         yield {"event": "status", "data": {"stage": "searching"}}
         hits = await self.retriever.search(
-            user.tenant_id, _retrieval_query(message, history), exclude_source_id=conv["memory_source_id"]
+            user.tenant_id, _retrieval_query(message, history), exclude_source_id=conv.get("memory_source_id")
         )
         yield {"event": "sources", "data": {"sources": [_source_preview(i, h) for i, h in enumerate(hits)]}}
         yield {"event": "status", "data": {"stage": "answering"}}
@@ -74,9 +97,10 @@ class ChatService:
         text_parts: list[str] = []
         citations: dict[tuple, dict[str, Any]] = {}
         completed: Completed | None = None
+        llm = self.voice_llm if voice else self.llm
         try:
-            async for ev in self.llm.stream_answer(
-                system=SYSTEM_PROMPT, history=history, sources=docs, question=question
+            async for ev in llm.stream_answer(
+                system=SYSTEM_PROMPT + (VOICE_RULES if voice else ""), history=history, sources=docs, question=question
             ):
                 if isinstance(ev, TextDelta):
                     text_parts.append(ev.text)
@@ -111,146 +135,144 @@ class ChatService:
         if not answer:
             answer = "(no answer)"
         cites = sorted(citations.values(), key=lambda c: c["n"])
-        assistant_id = await self._finish_turn(user, conv, user_msg_id, answer, cites, completed, message)
+        assistant_id = await self._finish_turn(user, conv, user_msg_id, answer, cites, completed)
         yield {
             "event": "done",
             "data": {
                 "message_id": str(assistant_id),
-                "conversation_id": str(conv["id"]),
+                "conversation_id": str(conv["_id"]),
                 "citations": cites,
                 "stop_reason": completed.stop_reason if completed else None,
                 "usage": _usage(completed),
             },
         }
 
-    async def _start_turn(self, user: User, message: str, conversation_id: UUID | None):
-        async with self.db.tenant(user.tenant_id) as conn:
-            if self.monthly_budget:
-                used = await conn.fetchval(
-                    "select coalesce(sum(input_tokens + output_tokens), 0) from usage_events"
-                    " where created_at >= date_trunc('month', now())"
-                )
-                if used >= self.monthly_budget:
-                    raise BudgetExceeded("Monthly token budget reached for this workspace.")
-            if conversation_id:
-                conv = await conn.fetchrow(
-                    "select id, title, memory_source_id from conversations where id = $1 and user_id = $2",
-                    conversation_id,
-                    user.id,
-                )
-                if conv is None:
-                    raise ConversationNotFound()
-            else:
-                conv = await conn.fetchrow(
-                    "insert into conversations (tenant_id, user_id, title) values ($1, $2, $3)"
-                    " returning id, title, memory_source_id",
-                    user.tenant_id,
-                    user.id,
-                    _title_from(message),
-                )
-            rows = await conn.fetch(
-                "select role, content from (select role, content, created_at from messages"
-                " where conversation_id = $1 order by created_at desc limit $2) m order by created_at",
-                conv["id"],
-                self.history_messages,
+    async def _start_turn(self, user: User, message: str, conversation_id: UUID | None, voice: bool = False):
+        tdb = self.db.tenant(user.tenant_id)
+        if self.monthly_budget:
+            month = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            agg = await tdb.usage_events.aggregate(
+                [
+                    {"$match": {"created_at": {"$gte": month}}},
+                    {"$group": {"_id": None, "n": {"$sum": {"$add": ["$input_tokens", "$output_tokens"]}}}},
+                ]
             )
-            user_msg_id = await conn.fetchval(
-                "insert into messages (tenant_id, conversation_id, role, content) values ($1, $2, 'user', $3)"
-                " returning id",
-                user.tenant_id,
-                conv["id"],
-                message,
-            )
-        history = [{"role": r["role"], "content": r["content"]} for r in rows if r["content"].strip()]
+            if agg and agg[0]["n"] >= self.monthly_budget:
+                raise BudgetExceeded("Monthly token budget reached for this workspace.")
+        if conversation_id:
+            conv = await tdb.conversations.find_one({"_id": conversation_id, "user_id": user.id})
+            if conv is None:
+                raise ConversationNotFound()
+        else:
+            conv = {
+                "_id": uuid.uuid4(),
+                "user_id": user.id,
+                "title": _title_from(message),
+                "memory_source_id": None,
+                "created_at": now(),
+                "updated_at": now(),
+            }
+            await tdb.conversations.insert_one(conv)
+        recent = (
+            await tdb.messages.find({"conversation_id": conv["_id"]}, {"role": 1, "content": 1, "created_at": 1})
+            .sort("created_at", -1)
+            .limit(self.history_messages)
+            .to_list()
+        )
+        user_msg_id = uuid.uuid4()
+        await tdb.messages.insert_one(
+            {
+                "_id": user_msg_id,
+                "conversation_id": conv["_id"],
+                "role": "user",
+                "content": message,
+                "citations": [],
+                **({"voice": True} if voice else {}),
+                "created_at": now(),
+            }
+        )
+        history = [{"role": r["role"], "content": r["content"]} for r in reversed(recent) if r["content"].strip()]
         while history and history[0]["role"] != "user":
             history.pop(0)
         return conv, history, user_msg_id
 
-    async def _finish_turn(self, user, conv, user_msg_id, answer, cites, completed, message) -> UUID:
-        async with self.db.tenant(user.tenant_id) as conn:
-            assistant_id = await conn.fetchval(
-                "insert into messages (tenant_id, conversation_id, role, content, citations, usage)"
-                " values ($1, $2, 'assistant', $3, $4, $5) returning id",
-                user.tenant_id,
-                conv["id"],
-                answer,
-                cites,
-                _usage(completed),
-            )
-            await conn.execute("update conversations set updated_at = now() where id = $1", conv["id"])
-            if completed:
-                await conn.execute(
-                    "insert into usage_events (tenant_id, user_id, kind, model, input_tokens, output_tokens,"
-                    " cache_read_tokens) values ($1, $2, 'chat', $3, $4, $5, $6)",
-                    user.tenant_id,
-                    user.id,
-                    completed.model,
-                    completed.input_tokens,
-                    completed.output_tokens,
-                    completed.cache_read_tokens,
-                )
-            await enqueue(
-                conn,
-                user.tenant_id,
-                "index_turn",
+    async def _finish_turn(self, user, conv, user_msg_id, answer, cites, completed) -> UUID:
+        tdb = self.db.tenant(user.tenant_id)
+        assistant_id = uuid.uuid4()
+        await tdb.messages.insert_one(
+            {
+                "_id": assistant_id,
+                "conversation_id": conv["_id"],
+                "role": "assistant",
+                "content": answer,
+                "citations": cites,
+                "usage": _usage(completed),
+                "created_at": now(),
+            }
+        )
+        await tdb.conversations.update_one({"_id": conv["_id"]}, {"$set": {"updated_at": now()}})
+        if completed:
+            await tdb.usage_events.insert_one(
                 {
-                    "conversation_id": str(conv["id"]),
-                    "user_message_id": str(user_msg_id),
-                    "assistant_message_id": str(assistant_id),
-                },
+                    "user_id": user.id,
+                    "kind": "chat",
+                    "model": completed.model,
+                    "input_tokens": completed.input_tokens,
+                    "output_tokens": completed.output_tokens,
+                    "cache_read_tokens": completed.cache_read_tokens,
+                    "created_at": now(),
+                }
             )
+        await enqueue(
+            tdb,
+            "index_turn",
+            {
+                "conversation_id": str(conv["_id"]),
+                "user_message_id": str(user_msg_id),
+                "assistant_message_id": str(assistant_id),
+            },
+        )
         return assistant_id
 
     # ---- read side ----------------------------------------------------------------
 
     async def conversations(self, user: User, limit: int = 100) -> list[dict[str, Any]]:
-        async with self.db.tenant(user.tenant_id) as conn:
-            rows = await conn.fetch(
-                "select id, title, created_at, updated_at from conversations where user_id = $1"
-                " order by updated_at desc limit $2",
-                user.id,
-                limit,
-            )
-        return [dict(r) for r in rows]
+        cursor = (
+            self.db.tenant(user.tenant_id)
+            .conversations.find({"user_id": user.id}, {"title": 1, "created_at": 1, "updated_at": 1})
+            .sort("updated_at", -1)
+            .limit(limit)
+        )
+        return [out(d) async for d in cursor]
 
     async def messages(self, user: User, conversation_id: UUID) -> list[dict[str, Any]] | None:
-        async with self.db.tenant(user.tenant_id) as conn:
-            owned = await conn.fetchval(
-                "select 1 from conversations where id = $1 and user_id = $2", conversation_id, user.id
-            )
-            if not owned:
-                return None
-            rows = await conn.fetch(
-                "select id, role, content, citations, created_at from messages where conversation_id = $1"
-                " order by created_at",
-                conversation_id,
-            )
-        return [dict(r) for r in rows]
+        tdb = self.db.tenant(user.tenant_id)
+        if not await tdb.conversations.find_one({"_id": conversation_id, "user_id": user.id}, {"_id": 1}):
+            return None
+        cursor = tdb.messages.find(
+            {"conversation_id": conversation_id}, {"role": 1, "content": 1, "citations": 1, "voice": 1, "created_at": 1}
+        ).sort("created_at", 1)
+        return [out(d) async for d in cursor]
 
     async def rename_conversation(self, user: User, conversation_id: UUID, title: str) -> bool:
-        async with self.db.tenant(user.tenant_id) as conn:
-            row = await conn.fetchrow(
-                "update conversations set title = $3 where id = $1 and user_id = $2 returning memory_source_id",
-                conversation_id,
-                user.id,
-                title.strip()[:120],
-            )
-            if row and row["memory_source_id"]:
-                await conn.execute("update sources set title = $2 where id = $1", row["memory_source_id"], title)
-        return row is not None
+        tdb = self.db.tenant(user.tenant_id)
+        conv = await tdb.conversations.find_one_and_update(
+            {"_id": conversation_id, "user_id": user.id}, {"$set": {"title": title.strip()[:120]}}
+        )
+        if conv and conv.get("memory_source_id"):
+            await tdb.sources.update_one({"_id": conv["memory_source_id"]}, {"$set": {"title": title.strip()[:120]}})
+        return conv is not None
 
     async def delete_conversation(self, user: User, conversation_id: UUID) -> bool:
-        """Deletes the conversation and its memory (so it's no longer retrievable)."""
-        async with self.db.tenant(user.tenant_id) as conn:
-            row = await conn.fetchrow(
-                "delete from conversations where id = $1 and user_id = $2 returning memory_source_id",
-                conversation_id,
-                user.id,
-            )
-            if row is None:
-                return False
-            if row["memory_source_id"]:
-                await conn.execute("delete from sources where id = $1", row["memory_source_id"])
+        """Deletes the conversation, its messages and its memory (so it's no longer retrievable)."""
+        tdb = self.db.tenant(user.tenant_id)
+        conv = await tdb.conversations.find_one_and_delete({"_id": conversation_id, "user_id": user.id})
+        if conv is None:
+            return False
+        await tdb.messages.delete_many({"conversation_id": conversation_id})
+        memory = conv.get("memory_source_id") or memory_source_id(conversation_id)
+        await tdb.sources.delete_many({"_id": memory})
+        await tdb.chunks.delete_many({"source_id": memory})
         return True
 
 
@@ -284,7 +306,7 @@ def _to_source_doc(h: Retrieved) -> SourceDoc:
     else:
         pages = list(dict.fromkeys(p for b in h.blocks if (p := page_ref(b))))
         title = h.context + (f" (p. {pages[0]}–{pages[-1]})" if len(pages) > 1 else f" (p. {pages[0]})" if pages else "")
-    return SourceDoc(source=f"jarvis://chunk/{h.chunk_id}", title=title, blocks=[b["text"] for b in h.blocks])
+    return SourceDoc(source=f"yanna://chunk/{h.chunk_id}", title=title, blocks=[b["text"] for b in h.blocks])
 
 
 def merge_adjacent(refs: list[CitationRef]) -> list[CitationRef]:
@@ -328,7 +350,7 @@ def _llm_error_message(e: Exception) -> str:
         from claude_agent_sdk import CLIConnectionError, CLINotFoundError, ProcessError
 
         if isinstance(e, CLINotFoundError):
-            return "Claude Code CLI not found. Install Claude Code or set JARVIS_CLAUDE_CLI_PATH."
+            return "Claude Code CLI not found. Install Claude Code or set YANNA_CLAUDE_CLI_PATH."
         if isinstance(e, (CLIConnectionError, ProcessError)):
             return "Claude Code failed to run. Check that you're logged in (`claude` then /login) and try again."
     except ImportError:

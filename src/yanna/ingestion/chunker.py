@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from jarvis.domain import Block, ChunkDraft
+from yanna.domain import Block, ChunkDraft
 
 
 def chunk_blocks(blocks: list[Block], title: str, target_chars: int = 1400, overlap: int = 1) -> list[ChunkDraft]:

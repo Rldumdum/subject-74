@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from jarvis.adapters.llm import BlockDone, CitationRef, Completed, LLMEvent, SourceDoc, TextDelta
+from yanna.adapters.llm import BlockDone, CitationRef, Completed, LLMEvent, SourceDoc, TextDelta
 
 log = logging.getLogger(__name__)
 
@@ -86,7 +86,7 @@ def build_prompt(history: list[dict[str, Any]], sources: list[SourceDoc], questi
     if history:
         lines = []
         for m in history:
-            who = "User" if m["role"] == "user" else "Jarvis"
+            who = "User" if m["role"] == "user" else "Yanna"
             content = re.sub(r"\s?\[\d+\]", "", m["content"])  # drop old footnote markers
             lines.append(f"{who}: {content}")
         parts.append("<conversation_so_far>\n" + "\n\n".join(lines) + "\n</conversation_so_far>")

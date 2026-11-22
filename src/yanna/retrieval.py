@@ -1,13 +1,15 @@
-"""Hybrid retrieval: pgvector + Postgres full-text, fused with reciprocal rank fusion, then reranked."""
+"""Hybrid retrieval: Atlas Vector Search + MongoDB text search, fused with reciprocal rank fusion, then reranked."""
 
 from __future__ import annotations
 
+import asyncio
 import re
+from typing import Any
 from uuid import UUID
 
-from jarvis.adapters.embeddings import Embedder, Reranker
-from jarvis.db import Database
-from jarvis.domain import Retrieved
+from yanna.adapters.embeddings import Embedder, Reranker
+from yanna.db import Database
+from yanna.domain import Retrieved
 
 _STOPWORDS = frozenset(
     """a an and are as at be but by can could did do does for from had has have how i if in into is it its
@@ -15,46 +17,13 @@ _STOPWORDS = frozenset(
     what when where which who whom why will with would you your about tell know""".split()
 )
 
-_SEARCH = """
-with vec as (
-  select id, row_number() over (order by dist) as r from (
-    select id, embedding <=> $1 as dist from chunks
-    where tenant_id = $2
-      and ($3::text[] is null or source_kind = any($3))
-      and ($4::uuid is null or source_id <> $4)
-    order by embedding <=> $1
-    limit $5
-  ) v
-),
-kw as (
-  select id, row_number() over (order by rank desc) as r from (
-    select id, ts_rank_cd(fts, to_tsquery('simple', $6)) as rank from chunks
-    where $6::text is not null
-      and fts @@ to_tsquery('simple', $6)
-      and tenant_id = $2
-      and ($3::text[] is null or source_kind = any($3))
-      and ($4::uuid is null or source_id <> $4)
-    order by rank desc
-    limit $5
-  ) k
-),
-fused as (
-  select id, sum(1.0 / (60 + r)) as score from (select * from vec union all select * from kw) u group by id
-)
-select c.id, c.source_id, c.source_kind, c.context, c.body, c.blocks, c.meta, s.title, f.score
-from fused f
-join chunks c on c.id = f.id
-join sources s on s.id = c.source_id
-order by f.score desc
-limit $5
-"""
-
-
 _QUESTION_START = (
     r"(?:what|what's|whats|how|when|where|who|whom|which|why|is|are|was|were|does|do|did|can|could|"
     r"should|will|would|tell|list|give|show|find|remind)\b"
 )
 _SPLIT = re.compile(rf"(?<=[?!])\s+|;\s*|,?\s+(?:and|also|plus|then)\s+(?={_QUESTION_START})", re.IGNORECASE)
+
+RRF_K = 60
 
 
 def split_question(text: str, max_parts: int = 4) -> list[str]:
@@ -67,13 +36,24 @@ def split_question(text: str, max_parts: int = 4) -> list[str]:
     return parts[:max_parts] if len(parts) > 1 else [text]
 
 
-def keyword_query(text: str) -> str | None:
-    """OR-query of meaningful words; `\\w+` tokens only, so it's safe for to_tsquery."""
+def keyword_terms(text: str) -> list[str]:
+    """Meaningful words, OR-ed by $text. Word tokens only: no quotes or negations reach the query."""
     seen: dict[str, None] = {}
     for tok in re.findall(r"\w+", text.lower()):
         if len(tok) > 1 and tok not in _STOPWORDS:
             seen.setdefault(tok)
-    return " | ".join(list(seen)[:24]) or None
+    return list(seen)[:24]
+
+
+def rrf(*rankings: list[dict[str, Any]]) -> list[tuple[dict[str, Any], float]]:
+    """Reciprocal rank fusion of best-first result lists (documents keyed by _id)."""
+    scores: dict[Any, float] = {}
+    docs: dict[Any, dict[str, Any]] = {}
+    for ranking in rankings:
+        for rank, doc in enumerate(ranking, 1):
+            scores[doc["_id"]] = scores.get(doc["_id"], 0.0) + 1.0 / (RRF_K + rank)
+            docs.setdefault(doc["_id"], doc)
+    return sorted(((docs[i], s) for i, s in scores.items()), key=lambda x: x[1], reverse=True)
 
 
 class Retriever:
@@ -93,6 +73,23 @@ class Retriever:
         self.top_k = top_k
         self.rerank_min_score = rerank_min_score
 
+    async def candidates_for(
+        self,
+        tenant_id: UUID,
+        query: str,
+        *,
+        kinds: list[str] | None = None,
+        exclude_source_id: UUID | None = None,
+    ) -> list[tuple[dict[str, Any], float]]:
+        """One hybrid search: vector and keyword legs run concurrently, then RRF."""
+        tdb = self.db.tenant(tenant_id)
+        qvec = await self.embedder.embed_query(query)
+        vec, kw = await asyncio.gather(
+            tdb.vector_search(qvec, self.candidates, kinds=kinds, exclude_source_id=exclude_source_id),
+            tdb.text_search(keyword_terms(query), self.candidates, kinds=kinds, exclude_source_id=exclude_source_id),
+        )
+        return rrf(vec, kw)[: self.candidates]
+
     async def search(
         self,
         tenant_id: UUID,
@@ -107,19 +104,24 @@ class Retriever:
         queries = [query, *parts] if len(parts) > 1 else [query]
 
         # Candidates: hybrid search for the full question and for each part, merged.
+        results = await asyncio.gather(
+            *(self.candidates_for(tenant_id, q, kinds=kinds, exclude_source_id=exclude_source_id) for q in queries)
+        )
+        source_ids = {d["source_id"] for fused in results for d, _ in fused}
+        titles: dict[UUID, str] = {}
+        if source_ids:
+            async for s in self.db.tenant(tenant_id).sources.find({"_id": {"$in": list(source_ids)}}, {"title": 1}):
+                titles[s["_id"]] = s["title"]
         found: dict[UUID, Retrieved] = {}
-        async with self.db.tenant(tenant_id) as conn:
-            for q in queries:
-                qvec = await self.embedder.embed_query(q)
-                rows = await conn.fetch(
-                    _SEARCH, qvec, tenant_id, kinds, exclude_source_id, self.candidates, keyword_query(q)
-                )
-                for r in rows:
-                    hit = found.get(r["id"])
-                    if hit is None:
-                        found[r["id"]] = _to_hit(r)
-                    else:
-                        hit.score = max(hit.score, float(r["score"]))
+        for fused in results:
+            for doc, score in fused:
+                if doc["source_id"] not in titles:
+                    continue  # source deleted while we searched
+                hit = found.get(doc["_id"])
+                if hit is None:
+                    found[doc["_id"]] = _to_hit(doc, titles[doc["source_id"]], score)
+                else:
+                    hit.score = max(hit.score, score)
         hits = list(found.values())
         if not hits:
             return []
@@ -148,15 +150,15 @@ class Retriever:
         return out[:top_k]
 
 
-def _to_hit(r) -> Retrieved:
+def _to_hit(d: dict[str, Any], title: str, score: float) -> Retrieved:
     return Retrieved(
-        chunk_id=r["id"],
-        source_id=r["source_id"],
-        source_kind=r["source_kind"],
-        source_title=r["title"],
-        context=r["context"],
-        body=r["body"],
-        blocks=r["blocks"],
-        meta=r["meta"],
-        score=float(r["score"]),
+        chunk_id=d["_id"],
+        source_id=d["source_id"],
+        source_kind=d["source_kind"],
+        source_title=title,
+        context=d.get("context", ""),
+        body=d["body"],
+        blocks=d["blocks"],
+        meta=d.get("meta") or {},
+        score=score,
     )

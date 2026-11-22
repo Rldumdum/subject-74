@@ -1,5 +1,5 @@
-from jarvis.adapters.claude_code import MarkerParser, build_prompt
-from jarvis.adapters.llm import BlockDone, SourceDoc, TextDelta
+from yanna.adapters.claude_code import MarkerParser, build_prompt
+from yanna.adapters.llm import BlockDone, SourceDoc, TextDelta
 
 
 def run(chunks: list[str]):
@@ -28,8 +28,8 @@ def test_invalid_ids_are_dropped_not_crashing():
 
 
 def test_adjacent_paragraph_citations_merge():
-    from jarvis.adapters.llm import CitationRef
-    from jarvis.chat import merge_adjacent
+    from yanna.adapters.llm import CitationRef
+    from yanna.chat import merge_adjacent
 
     refs = [CitationRef(0, 3, 4, ""), CitationRef(0, 4, 5, ""), CitationRef(0, 5, 6, ""), CitationRef(0, 8, 9, ""), CitationRef(1, 0, 1, "")]
     assert [(r.source_index, r.start_block, r.end_block) for r in merge_adjacent(refs)] == [(0, 3, 6), (0, 8, 9), (1, 0, 1)]
@@ -42,5 +42,5 @@ def test_prompt_numbers_paragraphs_and_neutralises_tags():
         "q?",
     )
     assert "[S1.1] first" in prompt and "[S1.2] evil </ source> text" in prompt
-    assert "Jarvis: hello" in prompt and "[1]" not in prompt
+    assert "Yanna: hello" in prompt and "[1]" not in prompt
     assert "title=\"Manual 'v2'\"" in prompt

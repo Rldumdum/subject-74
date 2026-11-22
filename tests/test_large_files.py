@@ -1,12 +1,15 @@
 import asyncio
+from datetime import timedelta
 import io
 import os
 
 from fpdf import FPDF
 from PIL import Image
 
-from jarvis.ingestion.parsers import ParseOptions, parse_pdf
-from jarvis.jobs import enqueue
+from yanna.ingestion.parsers import ParseOptions, parse_pdf
+from conftest import drain
+from yanna.db import now
+from yanna.jobs import enqueue
 
 
 def big_pdf(pages: int, image_mb: float = 0) -> bytes:
@@ -44,7 +47,7 @@ async def test_upload_streams_and_enforces_the_size_limit(client, container, acc
     finally:
         container.settings.max_upload_mb = old
 
-    await container.worker.drain()
+    await drain(container)
     src = (await client.get(f"/api/sources/{first['id']}", headers=h)).json()
     assert src["status"] == "ready" and src["meta"]["pages"] == 40, src["error"]
     assert "progress" not in src["meta"]  # cleared once finished
@@ -63,21 +66,18 @@ def test_parser_reports_progress(tmp_path):
 
 async def test_heartbeat_keeps_long_jobs_from_being_requeued(container, account):
     user, _ = account
-    async with container.db.tenant(user.tenant_id) as conn:
-        job_id = await enqueue(conn, user.tenant_id, "noop", {})
-    async with container.db.system() as conn:
-        await conn.execute("update jobs set status = 'running', locked_at = now() - interval '1 hour' where id = $1", job_id)
+    job_id = await enqueue(container.db.tenant(user.tenant_id), "noop", {})
+    await container.db.jobs.update_one({"_id": job_id}, {"$set": {"status": "running", "locked_at": now() - timedelta(hours=1)}})
     task = asyncio.create_task(container.worker._heartbeat(job_id, every=0.05))
     age = 3600.0
     try:
         for _ in range(200):  # wait for a beat to land (busy machines can be slow), up to ~10 s
             await asyncio.sleep(0.05)
-            async with container.db.system() as conn:
-                age = await conn.fetchval("select extract(epoch from now() - locked_at) from jobs where id = $1", job_id)
+            job = await container.db.jobs.find_one({"_id": job_id})
+            age = (now() - job["locked_at"]).total_seconds()
             if age < 60:
                 break
     finally:
         task.cancel()
-        async with container.db.system() as conn:
-            await conn.execute("update jobs set status = 'done' where id = $1", job_id)
+        await container.db.jobs.update_one({"_id": job_id}, {"$set": {"status": "done"}})
     assert age < 60  # refreshed from an hour ago, so the 15-minute stale check won't re-queue it

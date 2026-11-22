@@ -1,8 +1,11 @@
+import uuid
 from uuid import UUID
+
+import pytest
 
 from fpdf import FPDF
 
-from conftest import chat
+from conftest import chat, drain, new_user
 
 
 def make_pdf() -> bytes:
@@ -33,7 +36,7 @@ async def test_pdf_answer_cites_the_right_page(client, container, account):
     _, h = account
     src = await upload(client, h, "press-manual.pdf", make_pdf())
     assert src["status"] == "queued"
-    await container.worker.drain()
+    await drain(container)
 
     src = (await client.get(f"/api/sources/{src['id']}", headers=h)).json()
     assert src["status"] == "ready", src
@@ -64,7 +67,7 @@ async def test_rename_and_stats(client, container, account):
     assert (await client.patch(f"/api/conversations/{cid}", json={"title": "Greetings"}, headers=h)).status_code == 200
     convs = (await client.get("/api/conversations", headers=h)).json()
     assert convs[0]["title"] == "Greetings"
-    await container.worker.drain()
+    await drain(container)
     stats = (await client.get("/api/stats", headers=h)).json()
     assert stats["memories"] == 1 and stats["documents"] == 0
 
@@ -72,7 +75,7 @@ async def test_rename_and_stats(client, container, account):
 async def test_conversations_become_searchable_memory(client, container, account):
     _, h = account
     first, _, _ = await chat(client, h, "Remember that my locker code is 4417 at the Davao office.")
-    await container.worker.drain()  # indexes the turn into memory
+    await drain(container)  # indexes the turn into memory
 
     # A brand-new conversation can recall it, with a citation back to the old conversation.
     done, _, _ = await chat(client, h, "What is my locker code at the office?")
@@ -92,23 +95,23 @@ async def test_tenants_cannot_see_each_other(client, container, account):
     user_a, h_a = account
     r = await client.post("/api/notes", json={"title": "Falcon", "text": "Project Falcon budget is 1.2 million euros."}, headers=h_a)
     note_id = r.json()["id"]
-    await container.worker.drain()
+    await drain(container)
 
-    from jarvis.accounts import create_user
-
-    user_b, key_b = await create_user(container.admin_url, "other-tenant", "b@example.com")
+    user_b, key_b = await new_user(container, f"other-{uuid.uuid4().hex[:8]}", "b@example.com")
     h_b = {"Authorization": f"Bearer {key_b}"}
     assert (await client.post("/api/search", json={"query": "Project Falcon budget"}, headers=h_b)).json() == []
     assert (await client.get(f"/api/sources/{note_id}", headers=h_b)).status_code == 404
     assert (await client.post("/api/search", json={"query": "Project Falcon budget"}, headers=h_a)).json()
 
-    # Database-level guarantee: row-level security, not just app filters.
-    async with container.db.system() as conn:  # no tenant context -> no rows
-        assert await conn.fetchval("select count(*) from chunks") == 0
-    async with container.db.tenant(user_b.tenant_id) as conn:
-        assert await conn.fetchval("select count(*) from chunks where source_id = $1", UUID(note_id)) == 0
-    async with container.db.tenant(user_a.tenant_id) as conn:
-        assert await conn.fetchval("select count(*) from chunks where source_id = $1", UUID(note_id)) == 1
+    # Data-layer guarantee: tenant scoping is structural, not a filter each query must remember.
+    tdb_a, tdb_b = container.db.tenant(user_a.tenant_id), container.db.tenant(user_b.tenant_id)
+    assert await tdb_b.chunks.count_documents({"source_id": UUID(note_id)}) == 0
+    assert await tdb_a.chunks.count_documents({"source_id": UUID(note_id)}) == 1
+    qvec = await container.embedder.embed_query("Project Falcon budget")
+    assert await tdb_b.vector_search(qvec, 50) == []  # tenant is a $vectorSearch pre-filter
+    assert len(await tdb_a.vector_search(qvec, 50)) == 1
+    with pytest.raises(PermissionError):  # a scoped collection refuses another tenant's id
+        await tdb_b.chunks.count_documents({"tenant_id": user_a.tenant_id})
 
 
 async def test_dedupe_unsupported_and_delete(client, container, account):
@@ -119,7 +122,7 @@ async def test_dedupe_unsupported_and_delete(client, container, account):
     r = await client.post("/api/sources", files={"file": ("x.exe", b"MZ")}, headers=h)
     assert r.status_code == 415
 
-    await container.worker.drain()
+    await drain(container)
     assert (await client.post("/api/search", json={"query": "guest wifi password"}, headers=h)).json()
     assert (await client.delete(f"/api/sources/{a['id']}", headers=h)).status_code == 204
     assert (await client.post("/api/search", json={"query": "guest wifi password"}, headers=h)).json() == []
@@ -131,7 +134,7 @@ class StrictReranker:
     async def rerank(self, query, docs):
         import re
 
-        from jarvis.retrieval import _STOPWORDS
+        from yanna.retrieval import _STOPWORDS
 
         words = {w for w in re.findall(r"\w+", query.lower()) if len(w) > 3 and w not in _STOPWORDS}
         return [10.0 if words <= set(re.findall(r"\w+", d.lower())) else -10.0 for d in docs]
@@ -141,7 +144,7 @@ async def test_compound_question_retrieves_a_source_for_each_part(client, contai
     _, h = account
     await client.post("/api/notes", json={"title": "Car", "text": "My car plate number is LAB 1234."}, headers=h)
     await client.post("/api/notes", json={"title": "Bolt", "text": "The flange bolt torque is 25 Nm."}, headers=h)
-    await container.worker.drain()
+    await drain(container)
 
     retriever = container.retriever
     saved = retriever.reranker, retriever.rerank_min_score

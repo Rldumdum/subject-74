@@ -1,4 +1,4 @@
-"""Command line: `uv run jarvis <command>`."""
+"""Command line: `uv run yanna <command>`."""
 
 from __future__ import annotations
 
@@ -10,14 +10,14 @@ import signal
 import sys
 from pathlib import Path
 
-from jarvis.config import get_settings
+from yanna.config import get_settings
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="jarvis", description="Personal RAG assistant")
+    parser = argparse.ArgumentParser(prog="yanna", description="Personal RAG assistant")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("migrate", help="Apply database migrations")
+    sub.add_parser("init", help="Create MongoDB indexes and the Atlas Vector Search index, then wait until it's ready")
 
     p = sub.add_parser("create-user", help="Create a user (and tenant) and print an API key")
     p.add_argument("--tenant", required=True)
@@ -37,27 +37,53 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--email", required=True)
     p.add_argument("--tenant", required=True)
 
+    sub.add_parser("reembed", help="Re-embed every chunk with the configured embedding model (after changing it)")
+
+    sub.add_parser("voice-agent", help="Run the LiveKit voice agent (Whisper/Deepgram STT, Deepgram TTS)")
+
+    p = sub.add_parser("livekit", help="Run a local LiveKit server in dev mode (downloads it on first use)")
+    p.add_argument("--version", default=None, help="livekit-server release, e.g. 1.9.4 (default: latest)")
+
+    p = sub.add_parser("transcribe", help="Transcribe an audio file (Groq or local Whisper; checks the setup)")
+    p.add_argument("file", type=Path)
+
     p = sub.add_parser("ingest", help="Ingest files or folders directly (bulk import)")
     p.add_argument("paths", nargs="+", type=Path)
     p.add_argument("--email", required=True, help="Owner's email")
     p.add_argument("--tenant", required=True)
 
     args = parser.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    for noisy in ("pgserver", "httpx", "httpx2", "huggingface_hub"):  # per-request / per-pg_ctl INFO logs
+    if args.cmd != "voice-agent":  # LiveKit sets up its own (colored) logging
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    for noisy in ("pymongo", "httpx", "httpx2", "huggingface_hub", "faster_whisper"):  # per-request / per-pg_ctl INFO logs
         logging.getLogger(noisy).setLevel(logging.WARNING)
     os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
     settings = get_settings()
 
-    if args.cmd == "migrate":
-        asyncio.run(_migrate(settings))
+    if args.cmd == "init":
+        asyncio.run(_init(settings))
+    elif args.cmd == "reembed":
+        asyncio.run(_reembed(settings))
+    elif args.cmd == "voice-agent":
+        from yanna.voice.agent import run
+
+        run(settings)
+    elif args.cmd == "livekit":
+        from yanna.voice.livekit_server import run_dev_server
+
+        run_dev_server(settings, args.version)
+    elif args.cmd == "transcribe":
+        from yanna.voice.whisper import make_transcriber
+
+        t = make_transcriber(settings).transcribe_file(args.file.read_bytes())
+        print(f"[{t.engine} {t.language}, {t.duration:.1f}s audio in {t.elapsed:.1f}s] {t.text}")
     elif args.cmd == "create-user":
         asyncio.run(_create_user(settings, args.tenant, args.email, args.role))
     elif args.cmd == "serve":
         import uvicorn
 
         uvicorn.run(
-            "jarvis.api.main:app",
+            "yanna.api.main:app",
             host=args.host or settings.host,
             port=args.port or settings.port,
             reload=args.reload,
@@ -72,27 +98,42 @@ def main(argv: list[str] | None = None) -> None:
         asyncio.run(_reindex(settings, args.tenant, args.email, args.source_ids, args.all))
 
 
-async def _migrate(settings) -> None:
-    from jarvis.db import migrate, resolve_database_urls
+async def _init(settings) -> None:
+    from yanna.container import Container
 
-    admin_url, _ = resolve_database_urls(settings)
-    applied = await migrate(admin_url, settings)
-    print("applied:", ", ".join(applied) if applied else "nothing (up to date)")
+    c = await Container.build(settings)  # creates indexes and waits for the vector index
+    try:
+        print(f"MongoDB {c.db.name}: indexes ready, Atlas Vector Search index ready ({settings.embed_dim}-d, {c.embedder.name})")
+    finally:
+        await c.close()
+
+
+async def _reembed(settings) -> None:
+    from yanna.container import Container
+
+    c = await Container.build(settings, check_embedding=False)
+    try:
+        n = await c.pipeline.reembed_all()
+        print(f"re-embedded {n} chunks with {c.embedder.signature}")
+    finally:
+        await c.close()
 
 
 async def _create_user(settings, tenant: str, email: str, role: str) -> None:
-    from jarvis.accounts import create_user
-    from jarvis.db import migrate, resolve_database_urls
+    from yanna.accounts import create_user
+    from yanna.container import Container
 
-    admin_url, _ = resolve_database_urls(settings)
-    await migrate(admin_url, settings)
-    user, key = await create_user(admin_url, tenant, email, role)
+    c = await Container.build(settings)
+    try:
+        user, key = await create_user(c.db, tenant, email, role)
+    finally:
+        await c.close()
     print(f"user {user.email} in tenant {tenant} ({user.tenant_id})")
     print(f"API key (shown once): {key}")
 
 
 async def _worker(settings) -> None:
-    from jarvis.container import Container
+    from yanna.container import Container
 
     c = await Container.build(settings)
     stop = asyncio.Event()
@@ -109,24 +150,18 @@ async def _worker(settings) -> None:
 
 
 async def _find_user(c, tenant: str, email: str):
-    from jarvis.domain import User
+    from yanna.accounts import find_user
 
-    async with c.db.system() as conn:
-        row = await conn.fetchrow(
-            "select u.id, u.tenant_id, u.email, u.role from users u join tenants t on t.id = u.tenant_id"
-            " where t.name = $1 and u.email = $2",
-            tenant,
-            email.strip().lower(),
-        )
-    if row is None:
-        sys.exit(f"No user {email} in tenant {tenant}; run `jarvis create-user` first.")
-    return User(**dict(row))
+    user = await find_user(c.db, tenant, email)
+    if user is None:
+        sys.exit(f"No user {email} in tenant {tenant}; run `yanna create-user` first.")
+    return user
 
 
 async def _reindex(settings, tenant: str, email: str, ids: list[str], all_docs: bool) -> None:
     from uuid import UUID
 
-    from jarvis.container import Container
+    from yanna.container import Container
 
     c = await Container.build(settings)
     try:
@@ -151,9 +186,9 @@ async def _reindex(settings, tenant: str, email: str, ids: list[str], all_docs: 
 
 
 async def _ingest(settings, paths: list[Path], tenant: str, email: str) -> None:
-    from jarvis.container import Container
-    from jarvis.ingestion.parsers import KIND_BY_EXT
-    from jarvis.sources import UnsupportedFile
+    from yanna.container import Container
+    from yanna.ingestion.parsers import KIND_BY_EXT
+    from yanna.sources import UnsupportedFile
 
     c = await Container.build(settings)
     try:

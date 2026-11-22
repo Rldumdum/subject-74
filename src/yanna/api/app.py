@@ -20,12 +20,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from jarvis.accounts import authenticate
-from jarvis.chat import BudgetExceeded, ConversationNotFound
-from jarvis.config import Settings, get_settings
-from jarvis.container import Container
-from jarvis.domain import User
-from jarvis.sources import FileTooLarge, UnsupportedFile
+from yanna.accounts import authenticate, issue_voice_grant
+from yanna.chat import BudgetExceeded, ConversationNotFound
+from yanna.config import Settings, get_settings
+from yanna.container import Container
+from yanna.domain import User
+from yanna.sources import FileTooLarge, UnsupportedFile
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +44,11 @@ class SearchIn(BaseModel):
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=20_000)
     conversation_id: UUID | None = None
+    voice: bool = False  # spoken turn: short spoken-style answer from the faster voice model
+
+
+class VoiceSessionIn(BaseModel):
+    conversation_id: UUID | None = None  # continue this conversation by voice
 
 
 class RenameIn(BaseModel):
@@ -89,7 +94,7 @@ def create_app(container: Container | None = None, settings: Settings | None = N
             if owned:
                 await c.close()
 
-    app = FastAPI(title="Jarvis", version="0.2.0", lifespan=lifespan)
+    app = FastAPI(title="Yanna", version="0.2.0", lifespan=lifespan)
     if container is not None:
         app.state.container = container
     app.add_middleware(
@@ -106,7 +111,8 @@ def create_app(container: Container | None = None, settings: Settings | None = N
         request: Request, authorization: Annotated[str | None, Header()] = None
     ) -> User:
         key = (authorization or "").removeprefix("Bearer ").strip()
-        user = await authenticate(get_container(request).db, key)
+        c = get_container(request)
+        user = await authenticate(c.db, key, c.settings.signing_key())
         if user is None:
             raise HTTPException(401, "Invalid or missing API key", headers={"WWW-Authenticate": "Bearer"})
         return user
@@ -116,13 +122,24 @@ def create_app(container: Container | None = None, settings: Settings | None = N
 
     @app.get("/", include_in_schema=False)
     async def index(c: C) -> dict[str, Any]:
-        return {"name": "Jarvis API", "ui": c.settings.cors_origins[0] if c.settings.cors_origins else None, "docs": "/docs"}
+        return {"name": "Yanna API", "ui": c.settings.cors_origins[0] if c.settings.cors_origins else None, "docs": "/docs"}
 
     @app.get("/api/health")
     async def health(c: C) -> dict[str, Any]:
-        async with c.db.system() as conn:
-            await conn.fetchval("select 1")
-        return {"ok": True, "llm": c.llm.model, "embedder": c.embedder.name}
+        await c.db.ping()
+        s = c.settings
+        return {
+            "ok": True,
+            "llm": c.llm.model,
+            "embedder": c.embedder.name,
+            "database": f"mongodb/{c.db.name}",
+            "voice": {
+                "dictation": f"{c.transcriber.provider}/{c.transcriber.model_name}",
+                "stt": "deepgram" if s.voice_stt == "deepgram" else f"{c.transcriber.provider}/{c.transcriber.model_name}",
+                "tts": s.deepgram_tts_model if s.deepgram_api_key else None,
+                "livekit_url": s.livekit_url,
+            },
+        }
 
     @app.get("/api/me")
     async def me(user: CurrentUser) -> dict[str, Any]:
@@ -222,7 +239,7 @@ def create_app(container: Container | None = None, settings: Settings | None = N
     @app.post("/api/search")
     async def search(body: SearchIn, user: CurrentUser, c: C) -> list[dict[str, Any]]:
         hits = await c.retriever.search(user.tenant_id, body.query, kinds=body.kinds, top_k=body.k)
-        from jarvis.domain import page_indexes, page_ref
+        from yanna.domain import page_indexes, page_ref
 
         return [
             {
@@ -241,7 +258,7 @@ def create_app(container: Container | None = None, settings: Settings | None = N
 
     @app.post("/api/chat")
     async def chat(body: ChatIn, user: CurrentUser, c: C) -> EventSourceResponse:
-        stream = c.chat.stream(user, body.message, body.conversation_id)
+        stream = c.chat.stream(user, body.message, body.conversation_id, voice=body.voice)
         try:
             first = await anext(stream)  # surfaces budget / ownership errors as HTTP status codes
         except BudgetExceeded as e:
@@ -255,6 +272,50 @@ def create_app(container: Container | None = None, settings: Settings | None = N
                 yield _sse(ev)
 
         return EventSourceResponse(events())
+
+    # ---- voice ------------------------------------------------------------------------
+
+    @app.post("/api/transcribe")
+    async def transcribe(audio: UploadFile, user: CurrentUser, c: C, language: str | None = None) -> dict[str, Any]:
+        """Push-to-talk: a short recording (webm/ogg/wav/mp3/m4a) -> text, with Whisper (Groq or local)."""
+        limit = c.settings.max_audio_mb * 1024 * 1024
+        data = await audio.read(limit + 1)
+        if len(data) > limit:
+            raise HTTPException(413, f"Recording exceeds {c.settings.max_audio_mb} MB")
+        if not data:
+            raise HTTPException(400, "Empty recording")
+        try:
+            t = await asyncio.to_thread(c.transcriber.transcribe_file, data, language)
+        except Exception as e:  # undecodable audio
+            log.warning("transcription failed: %s", e)
+            raise HTTPException(422, "Could not decode that recording") from e
+        return {"text": t.text, "language": t.language, "duration": round(t.duration, 2), "elapsed": round(t.elapsed, 2), "engine": t.engine}
+
+    @app.post("/api/voice/session")
+    async def voice_session(body: VoiceSessionIn, user: CurrentUser, c: C) -> dict[str, Any]:
+        """LiveKit room token for a live voice conversation; the Yanna agent is dispatched into the room."""
+        import secrets
+        from datetime import timedelta
+
+        from livekit import api as lk
+
+        s = c.settings
+        if body.conversation_id and await c.chat.messages(user, body.conversation_id) is None:
+            raise HTTPException(404, "Conversation not found")
+        ttl = s.voice_session_hours * 3600
+        room = f"yanna-{user.id.hex[:8]}-{secrets.token_hex(4)}"
+        grant = issue_voice_grant(s.signing_key(), user, ttl)
+        token = (
+            lk.AccessToken(s.livekit_api_key, s.livekit_api_secret)
+            .with_identity(f"user-{user.id.hex[:12]}")
+            .with_name(user.email)
+            .with_ttl(timedelta(seconds=ttl))
+            .with_grants(lk.VideoGrants(room_join=True, room=room, can_publish=True, can_subscribe=True, can_publish_data=True))
+            .with_metadata(json.dumps({"grant": grant, "conversation_id": str(body.conversation_id) if body.conversation_id else None}))
+            .with_room_config(lk.RoomConfiguration(agents=[lk.RoomAgentDispatch(agent_name=s.livekit_agent_name)]))
+            .to_jwt()
+        )
+        return {"url": s.livekit_url, "token": token, "room": room, "tts": bool(s.deepgram_api_key)}
 
     @app.get("/api/conversations")
     async def conversations(user: CurrentUser, c: C) -> list[dict[str, Any]]:
