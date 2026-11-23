@@ -1,0 +1,105 @@
+name: iOS IPA (unsigned, for TrollStore)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/ios-ipa.yml"
+    tags: ["v*"]
+
+permissions:
+  contents: write   # publish the IPA to a GitHub Release
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          X=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$X"
+          xcodebuild -version
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Generate native iOS project
+        run: npx expo prebuild -p ios --clean --no-install
+
+      - name: Install CocoaPods
+        working-directory: mobile/ios
+        run: pod install
+
+      - name: Build (no code signing)
+        working-directory: mobile/ios
+        run: |
+          set -o pipefail
+          WS=$(ls -d *.xcworkspace | head -1)
+          SCHEME="${WS%.xcworkspace}"
+          echo "workspace=$WS scheme=$SCHEME"
+          xcodebuild archive \
+            -workspace "$WS" -scheme "$SCHEME" -configuration Release \
+            -destination "generic/platform=iOS" -archivePath "$GITHUB_WORKSPACE/build/Subject74.xcarchive" \
+            CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM="" \
+            > "$GITHUB_WORKSPACE/xcodebuild.log" 2>&1 || { grep -E "error:" -A3 "$GITHUB_WORKSPACE/xcodebuild.log" | head -100; tail -60 "$GITHUB_WORKSPACE/xcodebuild.log"; exit 1; }
+          tail -5 "$GITHUB_WORKSPACE/xcodebuild.log"
+          test -d "$GITHUB_WORKSPACE/build/Subject74.xcarchive/Products/Applications"
+
+      - name: Package IPA
+        working-directory: build
+        run: |
+          rm -rf Payload && mkdir Payload
+          cp -R Subject74.xcarchive/Products/Applications/*.app Payload/
+          ls Payload
+          zip -qry Subject74.ipa Payload
+          ls -la Subject74.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Subject74-ipa
+          path: build/Subject74.ipa
+          retention-days: 30
+
+      # Tag push (v*) -> a Release with Subject74.ipa attached.
+      # Every other run refreshes the rolling "latest-build" pre-release, so the
+      # newest IPA is always at .../releases/download/latest-build/Subject74.ipa
+      - name: Publish to GitHub Release
+        working-directory: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            gh release create "$TAG" Subject74.ipa --title "Subject 74 $TAG" --notes "Unsigned IPA for TrollStore. Open this page in Safari on the iPhone, tap Subject74.ipa, then Share -> TrollStore." || gh release upload "$TAG" Subject74.ipa --clobber
+          else
+            gh release view latest-build >/dev/null 2>&1 || gh release create latest-build --prerelease --target "$GITHUB_SHA" --title "Latest iOS build" --notes "Unsigned IPA for TrollStore, rebuilt on every mobile change."
+            gh release upload latest-build Subject74.ipa --clobber
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-logs
+          path: xcodebuild.log
+          if-no-files-found: ignore
