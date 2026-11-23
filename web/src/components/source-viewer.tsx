@@ -154,7 +154,7 @@ export function SourceViewer({ api, item, onClose, onOpenConversation }: Props) 
         ) : (
           <div className="flex h-full items-center justify-center px-8 text-center text-[13px] text-faint">
             {isConversation
-              ? "This comes from Yanna's memory of an earlier conversation."
+              ? "This comes from Subject 74's memory of an earlier conversation."
               : fileUrl === null
                 ? "The original file isn't available."
                 : "Preview is available for PDFs and images. Use “Open original” for this file."}

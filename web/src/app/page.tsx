@@ -1,5 +1,5 @@
-import { YannaApp } from "@/components/yanna-app";
+import { Subject74App } from "@/components/subject74-app";
 
 export default function Home() {
-  return <YannaApp />;
+  return <Subject74App />;
 }

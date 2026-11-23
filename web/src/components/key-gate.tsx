@@ -29,25 +29,25 @@ export function KeyGate() {
         }}
       >
         <Orb size={48} busy={busy} />
-        <h1 className="mt-5 text-xl font-semibold tracking-tight">Connect to Yanna</h1>
+        <h1 className="mt-5 text-xl font-semibold tracking-tight">Connect to Subject 74</h1>
         <p className="mt-1.5 text-sm text-muted">
           Paste your API key. Create one with:
           <code className="mt-2 block rounded-lg border border-line bg-elev px-3 py-2 font-mono text-[12px] text-ink">
-            uv run yanna create-user --tenant personal --email you@example.com
+            uv run subject74 create-user --tenant personal --email you@example.com
           </code>
         </p>
         <input
           autoFocus
           value={key}
           onChange={(e) => setKey(e.target.value)}
-          placeholder="jv_…"
+          placeholder="s74_…"
           autoComplete="off"
           spellCheck={false}
           className="mt-5 w-full rounded-xl border border-line bg-bg px-3.5 py-2.5 font-mono text-sm outline-none focus:border-accent/60"
         />
         {error && <p className="mt-2 text-sm text-danger">{error}</p>}
         <button
-          disabled={!key.trim().startsWith("jv_") || busy}
+          disabled={!/^(s74|yn|jv)_/.test(key.trim()) || busy}
           className="mt-4 w-full rounded-xl bg-accent py-2.5 text-sm font-medium text-accent-ink transition hover:opacity-90 disabled:opacity-50"
         >
           {busy ? "Checking…" : "Connect"}

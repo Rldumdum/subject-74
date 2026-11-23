@@ -1,4 +1,4 @@
-<h1 align="center">Yanna</h1>
+<h1 align="center">Subject 74</h1>
 
 <p align="center">
   <b>A personal AI assistant that remembers everything you give it, and shows you where every answer came from.</b><br/>
@@ -12,12 +12,12 @@
   <img alt="LiveKit voice" src="https://img.shields.io/badge/Voice-LiveKit%20%C2%B7%20Whisper%20%C2%B7%20Deepgram-1F1F1F">
   <img alt="Next.js 16" src="https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white">
   <img alt="Claude" src="https://img.shields.io/badge/LLM-Claude-D97757">
-  <img alt="Tests" src="https://img.shields.io/badge/tests-37%20passing-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-54%20passing-2ea44f">
 </p>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/hero-dark.png">
-  <img alt="Yanna answering a question from a text PDF and a scanned memo. The cited passage is highlighted on the scanned page." src="docs/screenshots/hero-light.png">
+  <img alt="Subject 74 answering a question from a text PDF and a scanned memo. The cited passage is highlighted on the scanned page." src="docs/screenshots/hero-light.png">
 </picture>
 
 <p align="center"><sub>One question, two sources: a text PDF and a <b>scanned memo read with OCR</b>. Clicking a citation opens the scan with the passage highlighted.</sub></p>
@@ -26,9 +26,9 @@
 
 ## Why it's interesting
 
-Most RAG demos embed some text and paste the top results into a prompt. Yanna is built around the parts that matter when people rely on the answers:
+Most RAG demos embed some text and paste the top results into a prompt. Subject 74 is built around the parts that matter when people rely on the answers:
 
-| Problem | What Yanna does |
+| Problem | What Subject 74 does |
 |---|---|
 | **Models invent citations and page numbers** | The model only ever cites *paragraph IDs* it was given. The server maps each ID to the stored paragraph, its page and its position, and drops anything out of range. Page numbers are never written by the model. |
 | **Scanned PDFs are invisible to text extraction** | Image-only pages are rendered and read with local OCR. Figures and photos are captured and stored, and their text is embedded with its **position on the page**, so the viewer highlights the exact region of a scan. |
@@ -36,8 +36,12 @@ Most RAG demos embed some text and paste the top results into a prompt. Yanna is
 | **Questions the documents can't answer** | A cross-encoder relevance floor keeps unrelated chunks away from the model, and the prompt requires it to say what's missing instead of guessing. |
 | **Assistants forget** | Every exchange becomes a memory chunk. A new conversation can recall "what I told you last week" and cite the conversation it came from. Deleting a conversation erases that memory. |
 | **One customer must never see another's data** | Tenant-owned collections are only reachable through a tenant-scoped handle that injects `tenant_id` into every filter, insert, aggregation and the **`$vectorSearch` pre-filter**, and refuses a foreign tenant id. Application code never writes a tenant filter by hand, and tests check isolation at the data layer. |
-| **Embeddings that quietly don't match** | Asymmetric models need instructions (`Represent this sentence…` for BGE, `query:`/`passage:` for E5, `search_query:` for Nomic) that fastembed doesn't add; Yanna applies them per model family. Vectors are stored as packed float32 BSON, the database records which model and prefix scheme produced them and refuses to mix spaces (`yanna reembed` migrates), and passages that overflow the model's 512-token window are logged. |
-| **Talking, not typing** | Push-to-talk dictation uses **Whisper on Groq's free tier** (large-v3-turbo, sub-second), falling back to **local Whisper** when rate-limited or offline. Live voice mode runs a **LiveKit** agent: Whisper (or Deepgram Nova-3) hears you, the turn goes through the same retrieval, citations and memory as typed chat, and **Deepgram Aura** speaks the answer. Spoken turns are saved and remembered like any other. |
+| **Embeddings that quietly don't match** | Asymmetric models need instructions (`Represent this sentence…` for BGE, `query:`/`passage:` for E5, `search_query:` for Nomic) that fastembed doesn't add; Subject 74 applies them per model family. Vectors are stored as packed float32 BSON, the database records which model and prefix scheme produced them and refuses to mix spaces (`subject74 reembed` migrates), and passages that overflow the model's 512-token window are logged. |
+| **Talking, not typing** | Push-to-talk dictation uses **Whisper on Groq's free tier** (large-v3-turbo, sub-second), falling back to **local Whisper** when rate-limited or offline. **Talk** starts a **LiveKit** call *inside the chat*: no overlay, you can keep typing, and spoken turns stream into the conversation. Deepgram Nova-3 (or Whisper) hears you, the turn goes through the same chat, retrieval, citations, tools and memory as typed chat, and **Deepgram Aura** speaks the answer. Spoken turns are saved and remembered like any other, including answers you talk over. |
+| **Dead air on a call** | While an answer is on its way she chats casually about your question: a fast model on Groq (`SUBJECT74_VOICE_SMALLTALK_MODEL`, ~0.8 s) writes a few easygoing lines, with canned ones as the fallback, plus "let me check your notes" when she searches and "okay, opening that now" when she uses a tool. Each line goes out only once the previous one should have been said, so when the answer arrives she finishes her sentence and bridges in ("Okay, found it. ...") instead of jumping in or making you sit through a backlog. Each line and each answer sentence is flushed to the TTS on its own, so speech starts ~2.8 s after you stop talking instead of after the whole answer. |
+| **An assistant that does things** | Besides search, the model gets action tools: **update what she knows about you** (your name, facts to remember or forget), **create artifacts** (self-contained HTML pages, Markdown documents, SVG, code files) and **PDFs** (rendered from Markdown with fpdf2), shown as cards in the chat that open in a side panel (HTML runs in a sandboxed iframe with an opaque origin) or download through signed links. For the machine's owner only (`SUBJECT74_HOST_TOOLS_USERS`): **open pages in your browser**, **GitHub through the `gh` CLI** (credentials, secrets and deletes blocked) and any **MCP servers** in `mcp.json`, such as Playwright to drive a real browser. MCP servers stay running between turns, so a page opened in one message is still open in the next. |
+| **Not every question is a search** | Subject 74 answers from her own knowledge by default and calls a `search_knowledge_base` tool only when the question needs the user's documents, notes or past conversations. She writes the search query herself (resolving "it" and "that module" from the conversation) and can search more than once per answer. |
+| **It should know who you are** | After a conversation goes quiet, a background job distils what the user said about themselves (name, studies, work, plans, people, preferences, "remember that…") into a short profile that goes into every prompt. Users can see and edit it in the Knowledge panel. Facts are written without pronouns, so gender is never guessed from a name. |
 | **Big documents** | Uploads stream to disk while being hashed (a 58 MB, 120-page PDF uploads in under a second), the limit defaults to 500 MB, and the UI shows live progress ("Pages 97 / 120", "Embedding 1,200 / 5,000"). A heartbeat keeps hour-long OCR jobs from being mistaken for crashed ones. |
 | **Boilerplate drowns retrieval** | Running headers, footers and page numbers are detected across pages and stripped before chunking, including OCR's misreadings of them. |
 
@@ -46,7 +50,7 @@ Most RAG demos embed some text and paste the top results into a prompt. Yanna is
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/streaming-dark.png" alt="Streaming answer with live status"><br/><b>Streaming answers.</b> A live stage line (searching → reading N sources) appears before the first token, then the text streams in smoothly with inline citation pills. A stop button cancels mid-answer.</td>
-    <td width="50%"><img src="docs/screenshots/search-light.png" alt="Command palette search"><br/><b>Ctrl/Cmd + K search.</b> Hybrid search across documents, notes, scans and past conversations, with no LLM call. Or hand the query to Yanna.</td>
+    <td width="50%"><img src="docs/screenshots/search-light.png" alt="Command palette search"><br/><b>Ctrl/Cmd + K search.</b> Hybrid search across documents, notes, scans and past conversations, with no LLM call. Or hand the query to Subject 74.</td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/knowledge-light.png" alt="Knowledge panel"><br/><b>Knowledge panel.</b> Drag and drop anywhere: PDF, Word, Markdown, text, PNG/JPG/WebP. Shows indexing status, OCR'd pages, captured images, notes, reindex and delete.</td>
@@ -56,19 +60,19 @@ Most RAG demos embed some text and paste the top results into a prompt. Yanna is
 
 ## Quick start
 
-Requires [uv](https://docs.astral.sh/uv/), Node 20+ with [pnpm](https://pnpm.io), a free **MongoDB Atlas M0** cluster, and either a [Claude Code](https://claude.com/claude-code) login or an Anthropic API key. No Docker. Voice additionally uses a local LiveKit server (downloaded for you) and, for spoken replies, a [Deepgram](https://deepgram.com) API key.
+Requires [uv](https://docs.astral.sh/uv/), Node 20+ with [pnpm](https://pnpm.io), a free **MongoDB Atlas M0** cluster, and either a [Claude Code](https://claude.com/claude-code) login or an Anthropic API key. Docker is optional ([below](#docker)). Voice additionally uses a local LiveKit server (downloaded for you) and, for spoken replies, a [Deepgram](https://deepgram.com) API key.
 
 ```bash
 # 0. Database: free Atlas M0 (or use the Atlas UI and copy the connection string)
 atlas auth login
-atlas setup --clusterName yanna --tier M0 --provider AWS --region AP_SOUTHEAST_1 --skipSampleData
-#    put the connection string in .env as YANNA_MONGODB_URI (see .env.example)
+atlas setup --clusterName subject74 --tier M0 --provider AWS --region AP_SOUTHEAST_1 --skipSampleData
+#    put the connection string in .env as SUBJECT74_MONGODB_URI (see .env.example)
 
 # 1. API: http://127.0.0.1:8100
 uv sync
-uv run yanna init                                                     # indexes + Atlas Vector Search index
-uv run yanna create-user --tenant personal --email you@example.com   # prints your API key once
-uv run yanna serve
+uv run subject74 init                                                     # indexes + Atlas Vector Search index
+uv run subject74 create-user --tenant personal --email you@example.com   # prints your API key once
+uv run subject74 serve
 
 # 2. Web UI: http://localhost:3500
 cd web
@@ -81,20 +85,35 @@ Open the UI, paste the key, and drop in a PDF.
 **Voice** (two more terminals):
 
 ```bash
-uv run yanna livekit        # local LiveKit server, dev mode (downloads livekit-server on first run)
-uv run yanna voice-agent    # the voice agent: Whisper/Deepgram STT -> Yanna -> Deepgram TTS
+uv run subject74 livekit        # local LiveKit server, dev mode (downloads livekit-server on first run)
+uv run subject74 voice-agent    # the voice agent: Whisper/Deepgram STT -> Subject 74 -> Deepgram TTS
 ```
 
 Then use the mic button in the composer to dictate, or **Talk** for a live voice conversation. Set `DEEPGRAM_API_KEY` in `.env` for spoken replies; without it the agent answers in on-screen text.
 
 On first start the API creates its MongoDB indexes and the Atlas Vector Search index, and downloads the local embedding and reranker models (~150 MB) into `./data/models` (local Whisper `small`, ~460 MB, only if it's used: without a Groq key, or as the fallback). The OCR models ship inside the Python package. Your documents are embedded on your machine. Only the passages relevant to a question are sent to the LLM.
 
-**Choosing the LLM.** By default Yanna uses your local **Claude Code** login as a plain text model: no tools, no MCP servers, no project settings. That's handy for development. To use the Anthropic API instead, with native citations and lower latency, set in `.env`:
+**Choosing the LLM.** By default Subject 74 uses your local **Claude Code** login with no built-in tools, no MCP servers and no project settings; its only tool is Subject 74's own in-process knowledge-base search. That's handy for development. To use the Anthropic API instead, with native citations and lower latency, set in `.env`:
 
 ```bash
-YANNA_LLM_PROVIDER=anthropic
+SUBJECT74_LLM_PROVIDER=anthropic
 ANTHROPIC_API_KEY=sk-ant-...
 ```
+
+### Docker
+
+The same stack also runs in containers. `Dockerfile` builds the backend image (API by default; `voice-agent` and `worker` run from the same image), `web/Dockerfile` builds the UI, and `compose.yaml` adds LiveKit:
+
+```bash
+docker compose up --build       # UI http://localhost:3500, API :8100, LiveKit :7880
+```
+
+It reads the same `.env`. Two differences from running locally:
+
+- **LLM:** the host's Claude Code login isn't visible inside a container. Run `claude setup-token` and put `CLAUDE_CODE_OAUTH_TOKEN=...` in `.env`, or use the Anthropic API settings above.
+- **Data:** uploads, the signing secret and downloaded models live in the `data` volume, not `./data`.
+
+The UI's API URL is baked in at build time (`NEXT_PUBLIC_SUBJECT74_API`, default `http://localhost:8100`); change the build arg in `compose.yaml` when the API lives elsewhere.
 
 ## Architecture
 
@@ -151,7 +170,7 @@ flowchart LR
 ## Project layout
 
 ```
-src/yanna/
+src/subject74/
   api/app.py              FastAPI routes, SSE chat, signed file/image links, CORS
   chat.py                 turn orchestration, citation verification and mapping, memory enqueue
   retrieval.py            question splitting, hybrid search, RRF, rerank, interleaving
@@ -165,13 +184,13 @@ src/yanna/
   db.py                   Mongo client, tenant-scoped collections, indexes, Atlas Vector Search index
   voice/                  whisper.py (STT), agent.py (LiveKit agent), livekit_server.py (local server)
 web/src/
-  components/yanna-app.tsx   app state and streaming; other components are presentational
+  components/subject74-app.tsx   app state and streaming; other components are presentational
   components/pdf-preview.tsx  pdf.js page rendering with citation highlights
   components/voice-mode.tsx   live voice conversation (livekit-client)
   lib/api.ts                  typed API client and SSE parser
 scripts/import_from_postgres.py  one-off import of a Jarvis (Postgres) database
 scripts/voice_e2e.py            mic-free voice round trip: a scripted LiveKit participant asks a WAV question, checks STT, RAG answer, citations and spoken audio
-tests/                        37 tests: units, end-to-end API on Atlas, real OCR + Whisper, tenant isolation, Groq fallback
+tests/                        43 tests: units, end-to-end API on Atlas, real OCR + Whisper, tenant isolation, Groq fallback
 ```
 
 ## API
@@ -180,9 +199,11 @@ All routes take `Authorization: Bearer <key>`, except file and image downloads, 
 
 | Method | Path | |
 |---|---|---|
-| `POST` | `/api/chat` | `{message, conversation_id?, voice?}` → SSE: `meta`, `status`, `sources`, `delta`, `citation`, `done` / `error` |
+| `POST` | `/api/chat` | `{message, conversation_id?, voice?}` → SSE: `meta`, `status` (thinking / searching / tool + label / answering), `sources`, `delta`, `citation`, `artifact`, `done` / `error` |
+| `GET` | `/api/artifacts/{id}` | a file Subject 74 made: metadata, content (text kinds) and a short-lived signed URL (`&download=true` for an attachment) |
+| `GET` / `PUT` | `/api/profile` | what Subject 74 knows about you: `{name, facts}`; edits stick |
 | `POST` | `/api/transcribe` | multipart `audio` (webm/ogg/wav/mp3/m4a) → `{text, language, duration, engine}` with Whisper (Groq, or local as fallback) |
-| `POST` | `/api/voice/session` | `{conversation_id?}` → LiveKit `{url, token, room}`; the Yanna agent is dispatched into the room |
+| `POST` | `/api/voice/session` | `{conversation_id?}` → LiveKit `{url, token, room}`; the Subject 74 agent is dispatched into the room |
 | `POST` | `/api/sources` | multipart upload → `202`, ingested in the background |
 | `POST` | `/api/notes` | `{title, text}` |
 | `GET` `DELETE` | `/api/sources[/{id}]` | list and status; delete removes chunks, images and the stored file |
@@ -202,39 +223,43 @@ Everything has a working default. See [`.env.example`](.env.example) for the ful
 
 | Variable | Default | |
 |---|---|---|
-| `YANNA_LLM_PROVIDER` | `claude-code` | or `anthropic` (needs `ANTHROPIC_API_KEY`) |
-| `YANNA_LLM_MODEL` / `YANNA_LLM_EFFORT` | `claude-opus-5-5` / `medium` | |
-| `YANNA_MONGODB_URI` / `YANNA_MONGODB_DB` | *(required)* / `yanna` | Atlas connection string |
-| `YANNA_EMBED_MODEL` / `YANNA_EMBED_DIM` | `BAAI/bge-small-en-v1.5` / `384` | after changing, run `yanna reembed` |
-| `GROQ_API_KEY` / `YANNA_STT_PROVIDER` | *(none)* / `auto` | free key at console.groq.com; `auto` uses Groq when the key is set, else local Whisper |
-| `YANNA_WHISPER_MODEL` / `YANNA_WHISPER_DEVICE` | `small` / `cpu` | `base` is faster; `cuda` needs CUDA 12 cuBLAS + cuDNN 9 |
-| `DEEPGRAM_API_KEY` | *(none)* | spoken replies (Aura); `YANNA_VOICE_STT=deepgram` also uses it for hearing |
-| `YANNA_LIVEKIT_URL` / `_API_KEY` / `_API_SECRET` | local dev server | LiveKit Cloud works too |
-| `YANNA_MAX_UPLOAD_MB` | `500` | uploads stream to disk, so this is a policy limit, not a memory one |
-| `YANNA_RERANK_MIN_SCORE` | `-6.0` | relevance floor; chunks below it never reach the model |
-| `YANNA_OCR_ENABLED` | `true` | tune with `YANNA_OCR_DPI`, `YANNA_OCR_MIN_SCORE`, `YANNA_FIGURE_MIN_PX` |
-| `YANNA_MONTHLY_TOKEN_BUDGET` | `0` (unlimited) | per-tenant token cap, checked before each call |
-| `YANNA_DATA_DIR` | `data` | uploads, models and the LiveKit binary (git-ignored) |
+| `SUBJECT74_LLM_PROVIDER` | `claude-code` | or `anthropic` (needs `ANTHROPIC_API_KEY`) |
+| `SUBJECT74_LLM_MODEL` / `SUBJECT74_LLM_EFFORT` | `claude-opus-5-5` / `medium` | |
+| `SUBJECT74_MONGODB_URI` / `SUBJECT74_MONGODB_DB` | *(required)* / `subject74` | Atlas connection string |
+| `SUBJECT74_EMBED_MODEL` / `SUBJECT74_EMBED_DIM` | `BAAI/bge-small-en-v1.5` / `384` | after changing, run `subject74 reembed` |
+| `GROQ_API_KEY` / `SUBJECT74_STT_PROVIDER` | *(none)* / `auto` | free key at console.groq.com; `auto` uses Groq when the key is set, else local Whisper |
+| `SUBJECT74_WHISPER_MODEL` / `SUBJECT74_WHISPER_DEVICE` | `small` / `cpu` | `base` is faster; `cuda` needs CUDA 12 cuBLAS + cuDNN 9 |
+| `DEEPGRAM_API_KEY` | *(none)* | spoken replies (Aura); `SUBJECT74_VOICE_STT=deepgram` also uses it for hearing |
+| `SUBJECT74_LIVEKIT_URL` / `_API_KEY` / `_API_SECRET` | local dev server | LiveKit Cloud works too |
+| `SUBJECT74_MAX_UPLOAD_MB` | `500` | uploads stream to disk, so this is a policy limit, not a memory one |
+| `SUBJECT74_RERANK_MIN_SCORE` | `-6.0` | relevance floor; chunks below it never reach the model |
+| `SUBJECT74_OCR_ENABLED` | `true` | tune with `SUBJECT74_OCR_DPI`, `SUBJECT74_OCR_MIN_SCORE`, `SUBJECT74_FIGURE_MIN_PX` |
+| `SUBJECT74_MONTHLY_TOKEN_BUDGET` | `0` (unlimited) | per-tenant token cap, checked before each call |
+| `SUBJECT74_DATA_DIR` | `data` | uploads, models and the LiveKit binary (git-ignored) |
+| `SUBJECT74_HOST_TOOLS_USERS` | `[]` | emails of accounts that may use this machine's browser, `gh` login and MCP servers, e.g. `["you@example.com"]` |
+| `SUBJECT74_MCP_CONFIG` | `mcp.json` | MCP servers, in the Claude Code / Desktop format; copy [`mcp.example.json`](mcp.example.json) (Playwright). Status in `/api/health` |
 
 ## CLI
 
 ```bash
-uv run yanna create-user --tenant T --email E          # create a tenant and user, print an API key
-uv run yanna serve [--port 8100]                       # API + in-process worker
-uv run yanna worker                                    # standalone worker (scale ingestion separately)
-uv run yanna ingest ./docs --tenant T --email E        # bulk import a folder
-uv run yanna reindex --all --tenant T --email E        # re-read everything (e.g. after enabling OCR)
-uv run yanna init                                      # create indexes, wait for the vector index
-uv run yanna reembed                                   # re-embed all chunks after changing the model
-uv run yanna livekit                                   # local LiveKit server (dev mode)
-uv run yanna voice-agent                               # LiveKit voice agent
-uv run yanna transcribe recording.webm                 # check the Whisper setup
+uv run subject74 create-user --tenant T --email E          # create a tenant and user, print an API key
+uv run subject74 serve [--port 8100]                       # API + in-process worker
+uv run subject74 worker                                    # standalone worker (scale ingestion separately)
+uv run subject74 ingest ./docs --tenant T --email E        # bulk import a folder
+uv run subject74 reindex --all --tenant T --email E        # re-read everything (e.g. after enabling OCR)
+uv run subject74 init                                      # create indexes, wait for the vector index
+uv run subject74 reembed                                   # re-embed all chunks after changing the model
+uv run subject74 backfill-memory                           # index any recorded turn that isn't in memory yet
+uv run subject74 update-profiles                           # refresh what Subject 74 knows about each user now
+uv run subject74 livekit                                   # local LiveKit server (dev mode)
+uv run subject74 voice-agent                               # LiveKit voice agent
+uv run subject74 transcribe recording.webm                 # check the Whisper setup
 ```
 
 ## Testing
 
 ```bash
-uv run pytest                    # real Atlas (separate `yanna_test` db, per-test tenants), real OCR + Whisper, fake LLM
+uv run pytest                    # real Atlas (separate `subject74_test` db, per-test tenants), real OCR + Whisper, fake LLM
 cd web && pnpm lint && pnpm build
 ```
 

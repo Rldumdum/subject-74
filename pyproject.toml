@@ -1,7 +1,7 @@
 [project]
-name = "yanna"
+name = "subject74"
 version = "0.1.0"
-description = "Yanna: personal RAG assistant over documents and conversations"
+description = "Subject 74: personal RAG assistant over documents and conversations"
 readme = "README.md"
 authors = [
     { name = "Rldumdum" }
@@ -13,9 +13,12 @@ dependencies = [
     "fastapi>=0.165.0",
     "fastembed>=0.9.1",
     "faster-whisper>=1.2",
+    "fpdf2>=2.9.0",
     "httpx>=0.28",
     "livekit-agents[deepgram,silero]>=1.2",
     "livekit-api>=1.0",
+    "markdown-it-py>=4.0",
+    "mcp>=2.3",
     "pydantic-settings>=2.16.3",
     "pymongo>=4.15",
     "pypdf>=7.1.1",
@@ -28,7 +31,7 @@ dependencies = [
 ]
 
 [project.scripts]
-yanna = "yanna.cli:main"
+subject74 = "subject74.cli:main"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -45,7 +48,6 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "fpdf2>=2.9.0",
     "httpx>=0.28.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",

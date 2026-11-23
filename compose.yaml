@@ -1,0 +1,71 @@
+# Subject 74 in containers: `docker compose up --build`, then open http://localhost:3500.
+# Same services as the local setup: API (+ in-process worker) :8100, LiveKit :7880, voice agent, web UI :3500.
+# Settings come from .env (MongoDB Atlas URI, GROQ_API_KEY, DEEPGRAM_API_KEY, ...).
+#
+# LLM inside a container: the Claude Code login on your machine isn't visible here. Either
+#   - run `claude setup-token` on the host and put CLAUDE_CODE_OAUTH_TOKEN=... in .env, or
+#   - set SUBJECT74_LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY=... in .env.
+# Atlas: the access list must allow your public IP (containers connect out through the host).
+
+name: subject-74
+
+services:
+  api:
+    build: .
+    image: subject74:latest
+    env_file: .env
+    environment:
+      # The URL the *browser* gets for LiveKit (the API only hands it out with the room token).
+      SUBJECT74_LIVEKIT_URL: ws://localhost:7880
+    ports:
+      - "8100:8100"
+    volumes:
+      - data:/app/data
+    restart: unless-stopped
+
+  livekit:
+    image: livekit/livekit-server:v1.13.11
+    # Dev mode = API key "devkey" / secret "secret", matching Subject 74's defaults.
+    # --node-ip 127.0.0.1: advertise media candidates the browser on this machine can reach.
+    command: --dev --bind 0.0.0.0 --node-ip 127.0.0.1
+    ports:
+      - "7880:7880"     # signalling (WebSocket)
+      - "7881:7881"     # WebRTC over TCP
+      - "7882:7882/udp" # WebRTC over UDP
+    restart: unless-stopped
+
+  voice-agent:
+    image: subject74:latest
+    command: ["voice-agent"]
+    env_file: .env
+    environment:
+      # Shares LiveKit's network namespace, so 127.0.0.1 is LiveKit for signalling *and* media.
+      SUBJECT74_LIVEKIT_URL: ws://127.0.0.1:7880
+      SUBJECT74_API_URL: http://api:8100
+    network_mode: service:livekit
+    volumes:
+      - data:/app/data
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+      livekit:
+        condition: service_started
+    restart: unless-stopped
+
+  web:
+    build:
+      context: web
+      args:
+        # Baked into the browser bundle: where the browser reaches the API.
+        NEXT_PUBLIC_SUBJECT74_API: http://localhost:8100
+    image: subject74-web:latest
+    ports:
+      - "3500:3500"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  data:

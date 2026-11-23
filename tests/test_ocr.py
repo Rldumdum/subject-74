@@ -4,8 +4,8 @@ from fpdf import FPDF
 from PIL import Image, ImageDraw, ImageFont
 
 from conftest import chat, drain
-from yanna.ingestion.ocr import OcrLine, group_lines
-from yanna.ingestion.parsers import find_boilerplate, strip_boilerplate
+from subject74.ingestion.ocr import OcrLine, group_lines
+from subject74.ingestion.parsers import find_boilerplate, strip_boilerplate
 
 
 def text_image(lines: list[str], size=(1700, 2200), font_size=56) -> Image.Image:
@@ -38,7 +38,7 @@ def test_boilerplate_headers_and_page_numbers_are_removed():
     # a short page whose body happens to look like a header line is not emptied
     assert strip_boilerplate("Real content line\nUP Open University", boiler).strip() == "Real content line"
     # OCR variants of the same headers still match (misread numerals, glued page numbers, spacing)
-    from yanna.ingestion.parsers import _is_boilerplate
+    from subject74.ingestion.parsers import _is_boilerplate
 
     even = [
         f"{i}    English 157: English for the Professions\nBody {words[i % 12]}.\nMore about {words[-(i % 12)]}.\nEnd {i}."
@@ -56,7 +56,7 @@ def test_templated_pages_are_not_mistaken_for_headers():
     boiler = find_boilerplate(pages)
     assert strip_boilerplate(pages[5], boiler) == pages[5]
     # Even if a bogus signature slipped into the set, a page is never stripped of most of its text.
-    from yanna.ingestion.parsers import _norm_line
+    from subject74.ingestion.parsers import _norm_line
 
     assert strip_boilerplate(pages[5], {_norm_line(pages[5])}) == pages[5]
 

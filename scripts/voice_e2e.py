@@ -1,5 +1,5 @@
 """End-to-end voice check without a microphone: a scripted LiveKit participant speaks a WAV
-question to the Yanna agent and verifies the whole loop.
+question to the Subject 74 agent and verifies the whole loop.
 
     speech (WAV) -> LiveKit -> agent STT (Groq/local Whisper or Deepgram) -> POST /api/chat (RAG over a
     note seeded for this run) -> answer with citations on the data channel -> Deepgram TTS audio back
@@ -7,10 +7,10 @@ question to the Yanna agent and verifies the whole loop.
 It creates a throwaway tenant + user directly in the configured database, seeds one note,
 and removes that tenant again at the end. Run it against a separate test stack, e.g.:
 
-    YANNA_MONGODB_DB=yanna_test YANNA_PORT=8199 YANNA_LIVEKIT_AGENT_NAME=yanna-e2e uv run yanna serve
-    YANNA_MONGODB_DB=yanna_test YANNA_API_URL=http://127.0.0.1:8199 YANNA_LIVEKIT_AGENT_NAME=yanna-e2e \\
-        YANNA_VOICE_AGENT_PORT=8182 uv run yanna voice-agent
-    YANNA_MONGODB_DB=yanna_test uv run python scripts/voice_e2e.py question.wav --api http://127.0.0.1:8199
+    SUBJECT74_MONGODB_DB=subject74_test SUBJECT74_PORT=8199 SUBJECT74_LIVEKIT_AGENT_NAME=subject74-e2e uv run subject74 serve
+    SUBJECT74_MONGODB_DB=subject74_test SUBJECT74_API_URL=http://127.0.0.1:8199 SUBJECT74_LIVEKIT_AGENT_NAME=subject74-e2e \\
+        SUBJECT74_VOICE_AGENT_PORT=8182 uv run subject74 voice-agent
+    SUBJECT74_MONGODB_DB=subject74_test uv run python scripts/voice_e2e.py question.wav --api http://127.0.0.1:8199
 """
 
 from __future__ import annotations
@@ -27,9 +27,9 @@ import httpx
 import numpy as np
 from livekit import rtc
 
-from yanna.accounts import create_user
-from yanna.config import get_settings
-from yanna.db import TENANT_COLLECTIONS, Database
+from subject74.accounts import create_user
+from subject74.config import get_settings
+from subject74.db import TENANT_COLLECTIONS, Database
 
 NOTE_TITLE = "Skeletal system quick facts"
 NOTE_TEXT = (
@@ -54,8 +54,9 @@ async def main() -> None:
     ap.add_argument("wav", type=Path, help="16-bit PCM WAV with a spoken question")
     ap.add_argument("--api", default="http://127.0.0.1:8199")
     ap.add_argument("--timeout", type=float, default=120)
-    ap.add_argument("--expect", default="skeletal", help="word Yanna must hear in the question")
+    ap.add_argument("--expect", default="skeletal", help="word Subject 74 must hear in the question")
     ap.add_argument("--barge-in", action="store_true", help="speak over the greeting instead of waiting for it")
+    ap.add_argument("--save-audio", type=Path, help="write what Subject 74 said after the question to this WAV")
     args = ap.parse_args()
 
     settings = get_settings()
@@ -72,22 +73,24 @@ async def main() -> None:
         await db.tenants.delete_many({"_id": user.tenant_id})
         await db.close()
         print("throwaway tenant removed")
+        if args.save_audio and report.get("_audio"):
+            with wave.open(str(args.save_audio), "wb") as w:
+                w.setnchannels(1), w.setsampwidth(2), w.setframerate(16000)
+                w.writeframes(np.concatenate(report["_audio"]).tobytes())
+            print("agent audio saved to", args.save_audio)
 
     print("\n==== result ====")
-    print("Yanna heard:   ", " | ".join(report["user_said"]) or "(nothing)")
-    print("Yanna said:    ", " ".join(report["agent_said"]) or "(nothing)")
+    print("Subject 74 heard:   ", " | ".join(report["user_said"]) or "(nothing)")
+    print("Subject 74 said:    ", " ".join(report["agent_said"]) or "(nothing)")
     print("events:        ", ", ".join(report["events"]))
     print(f"spoken audio:   {report['agent_audio_s']:.1f}s")
     for k in ("first_transcript_s", "first_answer_text_s", "first_audio_s"):
         if k in report:
             print(f"{k:15} {report[k]:.1f}s after end of question")
     heard = " ".join(report["user_said"]).lower()
-    ok = (
-        args.expect.lower() in heard
-        and report["agent_said"]
-        and "sources" in report["events"]
-        and report["agent_audio_s"] > 1
-    )
+    # Searching is Subject 74's call (general questions are answered without it), so it isn't required.
+    print("searched:      ", "yes" if "sources" in report["events"] else "no (answered from her own knowledge)")
+    ok = args.expect.lower() in heard and report["agent_said"] and "done" in report["events"] and report["agent_audio_s"] > 1
     print("PASS" if ok else "FAIL")
     if not ok:
         raise SystemExit(1)
@@ -133,7 +136,7 @@ async def run(args, key: str, report: dict) -> None:
             el = since_question()
             if el is not None:
                 report.setdefault("first_transcript_s" if mine else "first_answer_text_s", el)
-            print(f"  [{'you' if mine else 'yanna'}] {text}")
+            print(f"  [{'you' if mine else 'subject74'}] {text}")
 
         asyncio.ensure_future(read())
 
@@ -141,7 +144,7 @@ async def run(args, key: str, report: dict) -> None:
 
     @room.on("data_received")
     def on_data(pkt: rtc.DataPacket) -> None:
-        if pkt.topic != "yanna":
+        if pkt.topic != "subject74":
             return
         msg = json.loads(pkt.data)
         ev = msg.get("event")
@@ -152,6 +155,9 @@ async def run(args, key: str, report: dict) -> None:
             print("  [sources]", [s.get("title") for s in msg["data"].get("sources", msg["data"]) if isinstance(s, dict)])
         if ev in ("done", "error"):
             print(f"  [{ev}]", json.dumps(msg.get("data"))[:200])
+        if ev == "end":  # she said goodbye back and hung up
+            print("  [end] call ended by Subject 74")
+            asyncio.get_event_loop().call_later(1.5, done.set)
 
     @room.on("track_subscribed")
     def on_track(track: rtc.Track, pub, participant: rtc.RemoteParticipant) -> None:
@@ -162,6 +168,8 @@ async def run(args, key: str, report: dict) -> None:
             quiet_since = None
             async for e in rtc.AudioStream(track, sample_rate=16000, num_channels=1):
                 pcm = np.frombuffer(e.frame.data, dtype=np.int16)
+                if args.save_audio and since_question() is not None:
+                    report.setdefault("_audio", []).append(pcm.copy())
                 if pcm.size and np.sqrt(np.mean(pcm.astype(np.float32) ** 2)) > 300:
                     el = since_question()
                     if el is not None:

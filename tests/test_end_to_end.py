@@ -48,9 +48,15 @@ async def test_pdf_answer_cites_the_right_page(client, container, account):
     assert cite["pages"] == ["2"]
     assert "25 Nm" in cite["cited_text"]
     assert text.endswith("[1]")
-    # stream order: meta -> searching -> sources -> answering -> deltas -> done
-    kinds = [e for e, _ in events]
-    assert kinds[:4] == ["meta", "status", "sources", "status"]
+    # stream order: meta -> thinking -> searching (Subject 74 chose to look it up) -> sources -> answering -> deltas
+    assert events[:5] == [
+        events[0],
+        ("status", {"stage": "thinking"}),
+        ("status", {"stage": "searching"}),
+        events[3],
+        ("status", {"stage": "answering"}),
+    ]
+    assert events[0][0] == "meta" and events[3][0] == "sources"
     assert next(d for e, d in events if e == "sources")["sources"][0]["title"] == "press-manual"
 
     # signed link serves the original PDF; tampering or a header-less request is refused
@@ -134,7 +140,7 @@ class StrictReranker:
     async def rerank(self, query, docs):
         import re
 
-        from yanna.retrieval import _STOPWORDS
+        from subject74.retrieval import _STOPWORDS
 
         words = {w for w in re.findall(r"\w+", query.lower()) if len(w) > 3 and w not in _STOPWORDS}
         return [10.0 if words <= set(re.findall(r"\w+", d.lower())) else -10.0 for d in docs]
@@ -160,6 +166,7 @@ async def test_compound_question_retrieves_a_source_for_each_part(client, contai
 
 async def test_unanswerable_question_gets_no_citations(client, account):
     _, h = account
-    done, text, _ = await chat(client, h, "Hello")
+    done, text, events = await chat(client, h, "What is the warranty period of the hydraulic press?")
+    assert ("status", {"stage": "searching"}) in events
     assert done["citations"] == []
     assert "couldn't find" in text

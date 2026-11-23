@@ -1,4 +1,4 @@
-"""One-off import of a Jarvis (Postgres + pgvector) database into Yanna's MongoDB.
+"""One-off import of a Jarvis (Postgres + pgvector) database into Subject 74's MongoDB.
 
 Copies tenants, users (existing jv_ API keys keep working), sources, pages, conversations,
 messages, chunks (with their embeddings, converted to packed float32 vectors), captured images,
@@ -7,8 +7,8 @@ Idempotent: documents are upserted by id, so it can be re-run.
 
     uv run --with pgserver --with asyncpg python scripts/import_from_postgres.py [--pg data/pg] [--url postgresql://...]
 
-Re-embedding isn't needed when the Postgres chunks were embedded with the model Yanna is
-configured for (default BAAI/bge-small-en-v1.5); otherwise run `yanna reembed` afterwards.
+Re-embedding isn't needed when the Postgres chunks were embedded with the model Subject 74 is
+configured for (default BAAI/bge-small-en-v1.5); otherwise run `subject74 reembed` afterwards.
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ from pathlib import Path
 import asyncpg
 from pymongo import ReplaceOne
 
-from yanna.config import get_settings
-from yanna.db import Database, to_vector
+from subject74.config import get_settings
+from subject74.db import Database, to_vector
 
 BATCH = 500
 NS = uuid.UUID("5d2b8e0e-6c38-4c8e-9f3c-9b0d8f1e7a21")
@@ -85,9 +85,9 @@ async def main() -> None:
     pg = await _connect(url)
     model = await pg.fetchval("select embed_model from chunks limit 1")
     if model and model != settings.embed_model:
-        print(f"note: Postgres chunks were embedded with {model}; Yanna uses {settings.embed_model}. Run `yanna reembed` after.")
+        print(f"note: Postgres chunks were embedded with {model}; Subject 74 uses {settings.embed_model}. Run `subject74 reembed` after.")
 
-    from yanna.adapters.embeddings import prefixes_for
+    from subject74.adapters.embeddings import prefixes_for
 
     signature = f"{model or settings.embed_model}|passage:{prefixes_for(model or settings.embed_model)[1]!r}"
     db = Database(settings.mongodb_uri, settings.mongodb_db, embed_dim=settings.embed_dim, embed_signature=signature)

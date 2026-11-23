@@ -6,10 +6,10 @@ import os
 from fpdf import FPDF
 from PIL import Image
 
-from yanna.ingestion.parsers import ParseOptions, parse_pdf
+from subject74.ingestion.parsers import ParseOptions, parse_pdf
 from conftest import drain
-from yanna.db import now
-from yanna.jobs import enqueue
+from subject74.db import now
+from subject74.jobs import enqueue
 
 
 def big_pdf(pages: int, image_mb: float = 0) -> bytes:

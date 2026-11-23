@@ -1,7 +1,7 @@
 "use client";
 
 import { AlertTriangle, Loader2, NotebookPen, RotateCw, Trash2, Upload, X } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { Source, Stats } from "@/lib/api";
 import { cn, formatBytes, shortDate } from "@/lib/util";
 import { KindIcon } from "./citation-card";
@@ -18,6 +18,8 @@ type Props = {
   onReindex: (id: string) => void;
   onOpen: (s: Source) => void;
   onClose: () => void;
+  /** "What Subject 74 knows about you", shown above the documents. */
+  aboutYou?: ReactNode;
 };
 
 export function KnowledgePanel(p: Props) {
@@ -37,6 +39,8 @@ export function KnowledgePanel(p: Props) {
             <Stat label="Memories" value={p.stats.memories} />
           </div>
         )}
+
+        {p.aboutYou}
 
         <label
           onDragOver={(e) => {
@@ -94,7 +98,7 @@ export function KnowledgePanel(p: Props) {
             <textarea
               value={note.text}
               onChange={(e) => setNote({ ...note, text: e.target.value })}
-              placeholder="Anything Yanna should know. Markdown works."
+              placeholder="Anything Subject 74 should know. Markdown works."
               rows={6}
               className="w-full resize-y rounded-lg border border-line bg-bg px-2.5 py-1.5 text-sm outline-none focus:border-accent/50"
             />

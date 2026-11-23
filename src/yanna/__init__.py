@@ -1,1 +1,0 @@
-"""Yanna: personal RAG assistant."""

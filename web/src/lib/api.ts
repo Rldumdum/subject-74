@@ -1,4 +1,4 @@
-export const API_BASE = (process.env.NEXT_PUBLIC_YANNA_API ?? "http://127.0.0.1:8100").replace(/\/$/, "");
+export const API_BASE = (process.env.NEXT_PUBLIC_SUBJECT74_API ?? "http://127.0.0.1:8100").replace(/\/$/, "");
 
 /** Exact area to highlight: fractions of the page/image, top-left origin. page_index null = whole image. */
 export type Region = { page_index: number | null; bbox: [number, number, number, number] };
@@ -45,15 +45,29 @@ export type SourcePreview = {
 
 export type Usage = { model: string; input_tokens: number; output_tokens: number; cache_read_tokens: number };
 
+/** A file Subject 74 made in the chat (page, document, diagram, code or PDF). */
+export type ArtifactKind = "html" | "markdown" | "svg" | "code" | "pdf";
+export type ArtifactRef = { id: string; title: string; kind: ArtifactKind; language?: string | null; filename: string; size: number };
+export type Artifact = ArtifactRef & { content?: string; url: string; created_at: string };
+
 export type Message = {
   id: string;
   role: "user" | "assistant";
   content: string;
   citations: Citation[];
   created_at?: string;
+  /** Said out loud in Talk mode. */
+  voice?: boolean;
+  /** The answer was cut off (the user spoke over it or left mid-reply). */
+  interrupted?: boolean;
+  artifacts?: ArtifactRef[];
   // client-side streaming state
   pending?: boolean;
-  stage?: "searching" | "answering" | null;
+  stage?: Stage | null;
+  /** What she's doing with a tool right now, e.g. "Opening the browser". */
+  toolLabel?: string | null;
+  /** A live transcript line from a call (not saved yet). */
+  live?: boolean;
   sources?: SourcePreview[];
   error?: string;
   usage?: Usage | null;
@@ -100,17 +114,28 @@ export type Transcription = { text: string; language: string; duration: number; 
 export type VoiceSession = { url: string; token: string; room: string; tts: boolean };
 
 export type Stats = { documents: number; conversations: number; memories: number; chunks: number };
-export type Me = { id: string; email: string; tenant_id: string; role: string };
+export type Me = { id: string; email: string; tenant_id: string; role: string; host_tools?: string[] };
+/** What Subject 74 has learned about the user (updated in the background; editable). */
+export type Profile = { name: string | null; facts: string[]; updated_at: string | null };
+export type Stage = "thinking" | "searching" | "answering" | "tool";
 
 export type ChatEvent =
   | { event: "meta"; data: { conversation_id: string; user_message_id: string; title: string } }
-  | { event: "status"; data: { stage: "searching" | "answering" } }
+  | { event: "status"; data: { stage: Stage; tool?: string; label?: string } }
+  | { event: "artifact"; data: ArtifactRef }
   | { event: "sources"; data: { sources: SourcePreview[] } }
   | { event: "delta"; data: { text: string } }
   | { event: "citation"; data: Citation }
   | {
       event: "done";
-      data: { message_id: string; conversation_id: string; citations: Citation[]; stop_reason: string | null; usage: Usage | null };
+      data: {
+        message_id: string;
+        conversation_id: string;
+        citations: Citation[];
+        artifacts?: ArtifactRef[];
+        stop_reason: string | null;
+        usage: Usage | null;
+      };
     }
   | { event: "error"; data: { message: string } };
 
@@ -131,7 +156,7 @@ export class Api {
         headers: { Authorization: `Bearer ${this.key}`, ...(init.headers ?? {}) },
       });
     } catch {
-      throw new ApiError(0, `Can't reach Yanna at ${API_BASE}. Is \`uv run yanna serve\` running?`);
+      throw new ApiError(0, `Can't reach Subject 74 at ${API_BASE}. Is \`uv run subject74 serve\` running?`);
     }
     if (res.status === 401) {
       this.onUnauthorized();
@@ -150,6 +175,8 @@ export class Api {
 
   me = () => this.req<Me>("/api/me");
   stats = () => this.req<Stats>("/api/stats");
+  profile = () => this.req<Profile>("/api/profile");
+  saveProfile = (p: Pick<Profile, "name" | "facts">) => this.json<Profile>("/api/profile", "PUT", p);
   sources = () => this.req<Source[]>("/api/sources");
   deleteSource = (id: string) => this.req<null>(`/api/sources/${id}`, { method: "DELETE" });
   reindex = (id: string) => this.req<Source>(`/api/sources/${id}/reindex`, { method: "POST" });
@@ -167,9 +194,15 @@ export class Api {
     form.append("audio", audio, `speech.${audio.type.includes("ogg") ? "ogg" : audio.type.includes("mp4") ? "m4a" : "webm"}`);
     return this.req<Transcription>("/api/transcribe", { method: "POST", body: form });
   };
-  /** LiveKit room token; the Yanna voice agent joins the room. */
+  /** LiveKit room token; the Subject 74 voice agent joins the room. */
   voiceSession = (conversationId: string | null) =>
     this.json<VoiceSession>("/api/voice/session", "POST", { conversation_id: conversationId });
+
+  /** An artifact with its content (text kinds) and a short-lived signed file URL. */
+  artifact = async (id: string) => {
+    const a = await this.req<Artifact>(`/api/artifacts/${id}`);
+    return { ...a, url: `${API_BASE}${a.url}` };
+  };
 
   async fileUrl(sourceId: string): Promise<string> {
     const { url } = await this.req<{ url: string }>(`/api/sources/${sourceId}/link`);
@@ -185,7 +218,7 @@ export class Api {
       xhr.open("POST", `${API_BASE}/api/sources`);
       xhr.setRequestHeader("Authorization", `Bearer ${this.key}`);
       xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
-      xhr.onerror = () => reject(new ApiError(0, `Can't reach Yanna at ${API_BASE}.`));
+      xhr.onerror = () => reject(new ApiError(0, `Can't reach Subject 74 at ${API_BASE}.`));
       xhr.onload = () => {
         let body: { detail?: unknown } & Partial<Source> = {};
         try {
@@ -211,7 +244,7 @@ export class Api {
       });
     } catch (e) {
       if (signal.aborted) return;
-      throw new ApiError(0, `Can't reach Yanna at ${API_BASE}.` + (e instanceof Error ? "" : ""));
+      throw new ApiError(0, `Can't reach Subject 74 at ${API_BASE}.` + (e instanceof Error ? "" : ""));
     }
     if (res.status === 401) this.onUnauthorized();
     if (!res.ok || !res.body) {

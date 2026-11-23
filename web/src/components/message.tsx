@@ -1,9 +1,10 @@
 "use client";
 
-import { Check, ChevronDown, Copy, RotateCcw, TriangleAlert } from "lucide-react";
+import { Check, ChevronDown, Copy, Download, Mic, RotateCcw, TriangleAlert } from "lucide-react";
 import { memo, useState } from "react";
-import type { Citation, Message as Msg, SourcePreview } from "@/lib/api";
+import type { ArtifactRef, Citation, Message as Msg, SourcePreview } from "@/lib/api";
 import { cn, useSmoothText } from "@/lib/util";
+import { ArtifactIcon, formatSize, kindLabel } from "./artifact-viewer";
 import { KindIcon, whereLabel } from "./citation-card";
 import { Markdown } from "./markdown";
 import { Orb } from "./orb";
@@ -12,33 +13,53 @@ type Props = {
   message: Msg;
   onOpenCitation: (c: Citation) => void;
   onOpenSource: (s: SourcePreview) => void;
+  onOpenArtifact?: (a: ArtifactRef) => void;
+  onDownloadArtifact?: (a: ArtifactRef) => void;
   onRetry?: () => void;
 };
 
-export const MessageView = memo(function MessageView({ message, onOpenCitation, onOpenSource, onRetry }: Props) {
+export const MessageView = memo(function MessageView(props: Props) {
+  const { message } = props;
   if (message.role === "user") {
     return (
-      <div className="flex justify-end fade-in">
-        <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-elev px-4 py-2.5 text-[15px] leading-relaxed">
+      <div className="flex flex-col items-end gap-1 fade-in">
+        <div
+          className={cn(
+            "max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-elev px-4 py-2.5 text-[15px] leading-relaxed",
+            message.live && message.pending && "opacity-70",
+          )}
+        >
           {message.content}
         </div>
+        {message.voice && (
+          <span className="inline-flex items-center gap-1 pr-1 text-[11px] text-faint" title="Said on a call">
+            <Mic className="size-3" /> spoken
+          </span>
+        )}
       </div>
     );
   }
-  return <AssistantMessage message={message} onOpenCitation={onOpenCitation} onOpenSource={onOpenSource} onRetry={onRetry} />;
+  return <AssistantMessage {...props} />;
 });
 
-function AssistantMessage({ message, onOpenCitation, onOpenSource, onRetry }: Props) {
+function AssistantMessage({ message, onOpenCitation, onOpenSource, onOpenArtifact, onDownloadArtifact, onRetry }: Props) {
   const streaming = !!message.pending;
   const text = useSmoothText(message.content, streaming);
   const waiting = streaming && !message.content;
+  const artifacts = message.artifacts ?? [];
 
   return (
     <div className="flex gap-3 fade-in">
       <Orb size={26} busy={streaming} className="mt-0.5" />
       <div className="min-w-0 flex-1 space-y-3">
-        {(waiting || (streaming && message.sources?.length)) && (
-          <Activity stage={message.stage} sources={message.sources} onOpenSource={onOpenSource} collapsed={!waiting} />
+        {(waiting || (streaming && message.sources?.length) || (streaming && message.stage === "tool")) && (
+          <Activity
+            stage={message.stage}
+            toolLabel={message.toolLabel}
+            sources={message.sources}
+            onOpenSource={onOpenSource}
+            collapsed={!waiting && message.stage !== "tool"}
+          />
         )}
 
         {text && (
@@ -59,32 +80,81 @@ function AssistantMessage({ message, onOpenCitation, onOpenSource, onRetry }: Pr
           </div>
         )}
 
+        {artifacts.length > 0 && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {artifacts.map((a) => (
+              <ArtifactCard key={a.id} artifact={a} onOpen={onOpenArtifact} onDownload={onDownloadArtifact} />
+            ))}
+          </div>
+        )}
+
         {!streaming && message.citations.length > 0 && <Sources citations={message.citations} onOpen={onOpenCitation} />}
-        {!streaming && message.content && <Footer message={message} />}
+        {!streaming && message.content && !message.live && <Footer message={message} />}
       </div>
+    </div>
+  );
+}
+
+function ArtifactCard({
+  artifact: a,
+  onOpen,
+  onDownload,
+}: {
+  artifact: ArtifactRef;
+  onOpen?: (a: ArtifactRef) => void;
+  onDownload?: (a: ArtifactRef) => void;
+}) {
+  return (
+    <div className="group flex items-center gap-3 rounded-xl border border-line bg-panel p-2.5 transition hover:border-accent/50">
+      <button onClick={() => onOpen?.(a)} className="flex min-w-0 flex-1 items-center gap-3 text-left">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-elev">
+          <ArtifactIcon kind={a.kind} />
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-medium">{a.title}</span>
+          <span className="block truncate text-[12px] text-faint">
+            {kindLabel(a)} · {formatSize(a.size)}
+          </span>
+        </span>
+      </button>
+      <button
+        onClick={() => onDownload?.(a)}
+        className="rounded-lg p-2 text-muted transition hover:bg-elev hover:text-ink"
+        aria-label={`Download ${a.filename}`}
+        title={`Download ${a.filename}`}
+      >
+        <Download className="size-4" />
+      </button>
     </div>
   );
 }
 
 function Activity({
   stage,
+  toolLabel,
   sources,
   onOpenSource,
   collapsed,
 }: {
   stage?: Msg["stage"];
+  toolLabel?: string | null;
   sources?: SourcePreview[];
   onOpenSource: (s: SourcePreview) => void;
   collapsed: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const n = sources?.length ?? 0;
+  // Subject 74 only searches when the question needs the user's own material.
   const label =
-    stage === "searching" || sources === undefined
+    stage === "tool"
+      ? toolLabel || "Working on it"
+      : stage === "searching"
       ? "Searching your knowledge"
-      : n === 0
-        ? "Nothing relevant found, answering from general knowledge"
-        : `Reading ${n} source${n === 1 ? "" : "s"}`;
+      : sources === undefined
+        ? "Thinking"
+        : n === 0
+          ? "Nothing relevant in your knowledge, answering from general knowledge"
+          : `Reading ${n} source${n === 1 ? "" : "s"}`;
   return (
     <div className="text-sm">
       <button
@@ -173,6 +243,12 @@ function Footer({ message }: { message: Msg }) {
         {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
         {copied ? "Copied" : "Copy"}
       </button>
+      {message.voice && (
+        <span className="inline-flex items-center gap-1" title="Spoken in Talk mode">
+          <Mic className="size-3" /> spoken{message.interrupted ? " · interrupted" : ""}
+        </span>
+      )}
+      {!message.voice && message.interrupted && <span>interrupted</span>}
       {u && (
         <span title={`${u.input_tokens.toLocaleString()} in · ${u.output_tokens.toLocaleString()} out · ${u.cache_read_tokens.toLocaleString()} cached`}>
           {u.model}

@@ -1,7 +1,7 @@
-from yanna.domain import Block
-from yanna.ingestion.chunker import chunk_blocks
-from yanna.ingestion.parsers import parse_text, segment
-from yanna.retrieval import keyword_terms, rrf, split_question
+from subject74.domain import Block
+from subject74.ingestion.chunker import chunk_blocks
+from subject74.ingestion.parsers import parse_text, segment
+from subject74.retrieval import keyword_terms, rrf, split_question
 
 
 def test_split_question_handles_compound_questions():

@@ -7,6 +7,8 @@ import { cn } from "@/lib/util";
 
 type Props = {
   streaming: boolean;
+  /** A call is on: Talk is already live (the composer still works for typing). */
+  inCall?: boolean;
   onSend: (text: string) => void;
   onStop: () => void;
   onAttach: (files: File[]) => void;
@@ -17,7 +19,7 @@ type Props = {
   autoFocusKey?: string | null;
 };
 
-export function Composer({ streaming, onSend, onStop, onAttach, onTranscribe, onVoiceMode, onError, autoFocusKey }: Props) {
+export function Composer({ streaming, inCall, onSend, onStop, onAttach, onTranscribe, onVoiceMode, onError, autoFocusKey }: Props) {
   const [value, setValue] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -90,7 +92,7 @@ export function Composer({ streaming, onSend, onStop, onAttach, onTranscribe, on
             type="button"
             onClick={() => fileRef.current?.click()}
             className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] text-muted transition hover:bg-elev hover:text-ink"
-            title="Add files to Yanna's knowledge"
+            title="Add files to Subject 74's knowledge"
           >
             <Paperclip className="size-4" /> Add files
           </button>
@@ -113,10 +115,14 @@ export function Composer({ streaming, onSend, onStop, onAttach, onTranscribe, on
             <button
               type="button"
               onClick={onVoiceMode}
-              className="hidden items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] text-muted transition hover:bg-elev hover:text-ink sm:inline-flex"
-              title="Talk with Yanna (live voice)"
+              disabled={inCall}
+              className={cn(
+                "hidden items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] transition sm:inline-flex",
+                inCall ? "bg-accent-soft text-accent" : "text-muted hover:bg-elev hover:text-ink",
+              )}
+              title={inCall ? "You're on a call" : "Talk with Subject 74 (live voice, right here in the chat)"}
             >
-              <AudioLines className="size-4" /> Talk
+              <AudioLines className="size-4" /> {inCall ? "On call" : "Talk"}
             </button>
             <button
               type="button"

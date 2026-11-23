@@ -8,57 +8,115 @@ import uuid
 import httpx
 import pytest
 
-from yanna.accounts import create_user
-from yanna.adapters.embeddings import HashEmbedder
-from yanna.adapters.llm import BlockDone, CitationRef, Completed, TextDelta
-from yanna.api.app import create_app
-from yanna.config import Settings
-from yanna.container import Container
-from yanna.db import VECTOR_INDEX, Database
+from subject74.accounts import create_user
+from subject74.adapters.embeddings import HashEmbedder
+from subject74.adapters.llm import (
+    BlockDone,
+    CitationRef,
+    Completed,
+    SearchFinished,
+    SearchStarted,
+    TextDelta,
+    ToolFinished,
+    ToolStarted,
+    run_tool,
+)
+from subject74.api.app import create_app
+from subject74.config import Settings
+from subject74.container import Container
+from subject74.db import VECTOR_INDEX, Database
 
 
 class FakeLLM:
-    """Cites the search-result paragraph sharing the most words with the question."""
+    """Small talk is answered directly; anything else searches the knowledge base and cites the
+    paragraph sharing the most words with the question. complete() plays the profile updater."""
 
     model = "fake-llm"
+    SMALL_TALK = {"hi", "hello", "hey", "thanks", "thank you", "how are you"}
 
     def __init__(self):
         self.calls: list[dict] = []
+        self.hold: asyncio.Event | None = None  # set by a test to pause mid-answer
 
-    async def stream_answer(self, *, system, history, sources, question):
-        self.calls.append({"system": system, "history": history, "sources": sources, "question": question})
-        words = {w for w in re.findall(r"\w+", question.lower()) if len(w) > 3}
+    async def stream_answer(self, *, system, history, question, search=None, tools=None):
+        message = question.split("\n\n", 1)[-1]
+        tools = {t.name: t for t in tools or []}
+        call = {"system": system, "history": history, "question": question, "sources": [], "searched": False, "tools": list(tools)}
+        self.calls.append(call)
+        # Action tools: "call me X", "make me a PDF about Y", "make me a page about Y".
+        use = None
+        if m := re.search(r"call me (\w+)", message, re.I):
+            use = ("update_user_profile", {"name": m.group(1), "remember": ["Likes nicknames."]})
+        elif m := re.search(r"make me a pdf about (.+?)[.!]?$", message, re.I):
+            use = ("create_pdf", {"title": m.group(1).title(), "markdown": f"# {m.group(1).title()}\n\n- point one\n- point two"})
+        elif m := re.search(r"make me a page about (.+?)[.!]?$", message, re.I):
+            use = ("create_artifact", {"title": m.group(1).title(), "kind": "html", "content": f"<h1>{m.group(1)}</h1>"})
+        if use and use[0] in tools:
+            yield TextDelta("On it.")
+            yield ToolStarted(use[0], tools[use[0]].label)
+            text, error = await run_tool(tools[use[0]], use[1])
+            call["tool_result"] = text
+            yield ToolFinished(use[0], error)
+            yield TextDelta("Done!")
+            yield BlockDone([])
+            yield Completed("end_turn", self.model, 60, 12, 0)
+            return
+        if search is None or message.strip().lower().strip("!.? ") in self.SMALL_TALK:
+            yield TextDelta("Hi! How can I help?")
+            yield BlockDone([])
+            yield Completed("end_turn", self.model, 50, 10, 0)
+            return
+        yield SearchStarted()
+        sources = await search(message)
+        call["sources"], call["searched"] = sources, True
+        yield SearchFinished()
+        words = {w for w in re.findall(r"\w+", message.lower()) if len(w) > 3}
         best, best_score = None, 0
-        for si, s in enumerate(sources):
+        for s in sources:
             for bi, b in enumerate(s.blocks):
                 score = len(words & set(re.findall(r"\w+", b.lower())))
                 if score > best_score:
-                    best, best_score = (si, bi), score
+                    best, best_score = (s, bi), score
+        yield TextDelta("I couldn't find that in your knowledge base." if best is None else "Here is what I found.")
+        if self.hold is not None:
+            await self.hold.wait()
         if best is None:
-            yield TextDelta("I couldn't find that in your knowledge base.")
             yield BlockDone([])
         else:
-            si, bi = best
-            yield TextDelta("Here is what I found.")
-            yield BlockDone([CitationRef(si, bi, bi + 1, sources[si].blocks[bi])])
+            s, bi = best
+            yield BlockDone([CitationRef(s.index, bi, bi + 1, s.blocks[bi])])
         yield Completed("end_turn", self.model, 100, 20, 0)
 
+    async def complete(self, *, system, prompt, max_tokens=2000):
+        """Profile updater: keeps the current facts, adds "my name is X" and "remember that ..."."""
+        current = json.loads(prompt.split("<current_profile>\n", 1)[1].split("\n</current_profile>", 1)[0])
+        new = prompt.split("<new_messages>\n", 1)[1]
+        name, facts = current.get("name"), list(current.get("facts") or [])
+        for line in new.splitlines():
+            if not line.startswith("User: "):
+                continue
+            if m := re.search(r"my name is (\w+)", line, re.I):
+                name = m.group(1)
+            if m := re.search(r"remember that (.+?)[.!]?$", line, re.I):
+                facts.append(m.group(1)[0].upper() + m.group(1)[1:] + ".")
+        return "Here you go:\n" + json.dumps({"name": name, "facts": facts})
 
-TEST_DB = "yanna_test"
+
+TEST_DB = "subject74_test"
 _created_tenants: list = []
 
 
 @pytest.fixture(scope="session")
 async def container(tmp_path_factory):
-    """Real MongoDB (Atlas, for $vectorSearch) in a separate `yanna_test` database.
+    """Real MongoDB (Atlas, for $vectorSearch) in a separate `subject74_test` database.
 
-    URI: YANNA_TEST_MONGODB_URI, else YANNA_MONGODB_URI from .env. Every test works in its own
+    URI: SUBJECT74_TEST_MONGODB_URI, else SUBJECT74_MONGODB_URI from .env. Every test works in its own
     fresh tenant; at the end of the session the tenants this run created are removed.
     """
-    uri = os.environ.get("YANNA_TEST_MONGODB_URI") or Settings().mongodb_uri
+    uri = os.environ.get("SUBJECT74_TEST_MONGODB_URI") or Settings().mongodb_uri
     settings = Settings(
         _env_file=None,
-        data_dir=tmp_path_factory.mktemp("yanna"),
+        data_dir=tmp_path_factory.mktemp("subject74"),
         embed_model="hash",
         rerank_model=None,
         mongodb_uri=uri,
@@ -73,7 +131,7 @@ async def container(tmp_path_factory):
 
 
 async def _remove_test_tenants(db: Database) -> None:
-    from yanna.db import TENANT_COLLECTIONS
+    from subject74.db import TENANT_COLLECTIONS
 
     ids = list(_created_tenants)
     if not ids:

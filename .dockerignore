@@ -1,0 +1,17 @@
+# Only pyproject.toml, uv.lock, README.md and src/ go into the backend image.
+.git
+.venv
+.env
+.env.*
+!.env.example
+data
+web
+tests
+docs
+scripts
+**/__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+compose.yaml
+Dockerfile
