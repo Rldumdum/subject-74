@@ -25,6 +25,21 @@ export async function clearKey(): Promise<void> {
   if (c) await AsyncStorage.setItem(KEY, JSON.stringify({ server: c.server, key: '' }));
 }
 
+const WAKE_KEY = 'subject74.wakeWord';
+
+/** "Say 'Subject 74' to talk" — on unless the user turned it off. */
+export async function loadWakeWord(): Promise<boolean> {
+  try {
+    return (await AsyncStorage.getItem(WAKE_KEY)) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export async function saveWakeWord(on: boolean): Promise<void> {
+  await AsyncStorage.setItem(WAKE_KEY, on ? 'on' : 'off').catch(() => {});
+}
+
 export async function lastServer(): Promise<string | null> {
   try {
     const raw = await AsyncStorage.getItem(KEY);

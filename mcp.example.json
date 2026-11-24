@@ -3,6 +3,11 @@
     "playwright": {
       "command": "npx",
       "args": ["-y", "@playwright/mcp@0.0.86"]
+    },
+    "sahod": {
+      "command": "node",
+      "args": ["../sahod/scripts/sahod-mcp.mjs"],
+      "env": { "SAHOD_URL": "http://127.0.0.1:3000" }
     }
   }
 }

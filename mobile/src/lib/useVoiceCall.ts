@@ -83,7 +83,7 @@ export function useVoiceCall({ api, onConversation, onTurn }: Options) {
   }, []);
 
   const start = useCallback(
-    async (conversationId: string | null) => {
+    async (conversationId: string | null, opening?: string | null) => {
       if (roomRef.current) return;
       setActive(true);
       setState('connecting');
@@ -152,7 +152,7 @@ export function useVoiceCall({ api, onConversation, onTurn }: Options) {
           android: { preferredOutputList: ['speaker'], audioTypeOptions: AndroidAudioTypePresets.communication },
         }).catch(() => {});
         await AudioSession.startAudioSession();
-        const session = await api.voiceSession(conversationId);
+        const session = await api.voiceSession(conversationId, opening);
         if (roomRef.current !== room) return;
         setSpeechOut(session.tts);
         await room.connect(session.url, session.token);

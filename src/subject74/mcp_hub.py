@@ -108,6 +108,7 @@ class McpServer:
                 parts.append(getattr(item.resource, "text", None) or f"[resource {getattr(item.resource, 'uri', '')}]")
         text = "\n".join(parts) or "(no output)"
         if getattr(result, "isError", False):
+            log.warning("tool %s.%s failed: %s", self.name, tool, text[:500])
             raise ToolError(text[:4000])
         return text
 
@@ -149,7 +150,7 @@ class McpHub:
                     Tool(
                         name=tool_name(server.name, t.name),
                         description=f"[{server.name}] {t.description or t.name}"[:1024],
-                        schema=_schema(getattr(t, "inputSchema", None)),
+                        schema=_schema(getattr(t, "input_schema", None) or getattr(t, "inputSchema", None)),
                         run=_caller(server, t.name),
                         label=_label(server.name, t.name),
                     )
@@ -165,7 +166,8 @@ def _caller(server: McpServer, tool: str):
 
 
 def _schema(schema: Any) -> dict[str, Any]:
-    schema = dict(schema or {})
+    # Tool schemas don't need the "$schema" draft marker that zod-based servers add.
+    schema = {k: v for k, v in dict(schema or {}).items() if k != "$schema"}
     schema.setdefault("type", "object")
     schema.setdefault("properties", {})
     return schema

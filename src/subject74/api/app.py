@@ -78,10 +78,7 @@ def _check_sig(key: bytes, tenant_id: UUID, object_id: UUID, exp: int, sig: str,
         raise HTTPException(403, "Link expired or invalid")
 
 
-def create_app(container: Container | None = None, settings: Settings | None = None) -> FastAPI:
-    """Pass a prebuilt container (tests) or let the lifespan build one from settings."""
-
-    _LOOPBACK = ("127.0.0.1", "localhost", "::1")
+_LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
 def _client_livekit_url(url: str, request: Request) -> str:
@@ -96,7 +93,10 @@ def _client_livekit_url(url: str, request: Request) -> str:
     return urlunsplit(parts._replace(netloc=netloc))
 
 
-@asynccontextmanager
+def create_app(container: Container | None = None, settings: Settings | None = None) -> FastAPI:
+    """Pass a prebuilt container (tests) or let the lifespan build one from settings."""
+
+    @asynccontextmanager
     async def lifespan(app: FastAPI):
         owned = container is None
         c = container or await Container.build(settings or get_settings())

@@ -237,7 +237,7 @@ Everything has a working default. See [`.env.example`](.env.example) for the ful
 | `SUBJECT74_MONTHLY_TOKEN_BUDGET` | `0` (unlimited) | per-tenant token cap, checked before each call |
 | `SUBJECT74_DATA_DIR` | `data` | uploads, models and the LiveKit binary (git-ignored) |
 | `SUBJECT74_HOST_TOOLS_USERS` | `[]` | emails of accounts that may use this machine's browser, `gh` login and MCP servers, e.g. `["you@example.com"]` |
-| `SUBJECT74_MCP_CONFIG` | `mcp.json` | MCP servers, in the Claude Code / Desktop format; copy [`mcp.example.json`](mcp.example.json) (Playwright). Status in `/api/health` |
+| `SUBJECT74_MCP_CONFIG` | `mcp.json` | MCP servers, in the Claude Code / Desktop format; copy [`mcp.example.json`](mcp.example.json) (Playwright, plus Sahod: scanning, auto-apply, prioritize-boards, OnlineJobs.ph points per apply and every `/api` route; needs Node 18+ and Sahod running). Status in `/api/health` |
 
 ## CLI
 

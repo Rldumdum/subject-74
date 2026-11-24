@@ -219,8 +219,11 @@ export class Api {
     this.multipart<Transcription>('/api/transcribe', 'audio', { uri, name: 'speech.m4a', type: 'audio/m4a' });
 
   /** LiveKit room token; the voice agent joins the room. A loopback URL is pointed at the server host. */
-  voiceSession = async (conversationId: string | null) => {
-    const s = await this.json<VoiceSession>('/api/voice/session', 'POST', { conversation_id: conversationId });
+  voiceSession = async (conversationId: string | null, opening?: string | null) => {
+    const s = await this.json<VoiceSession>('/api/voice/session', 'POST', {
+      conversation_id: conversationId,
+      opening: opening?.trim() || null,
+    });
     const host = this.base.replace(/^https?:\/\//i, '').replace(/:\d+$/, '');
     const url = s.url.replace(/^(wss?:\/\/)(127\.0\.0\.1|localhost|\[::1\])(?=[:/]|$)/i, `$1${host}`);
     return { ...s, url };

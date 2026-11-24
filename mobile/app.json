@@ -54,7 +54,14 @@
         }
       ],
       "expo-font",
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Subject 74 listens when you talk to it or dictate a message.",
+          "speechRecognitionPermission": "Subject 74 listens for its name so you can start talking hands-free."
+        }
+      ]
     ]
   }
 }
